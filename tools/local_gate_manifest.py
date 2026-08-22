@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,7 @@ BLOCKER_KINDS = {
     "toolchain_pin",
 }
 STDOUT_PREDICATES = {"any", "empty"}
+STDOUT_OBSERVATION_KEYS = {"unique_line_count", "contains_exact", "forbidden_prefixes"}
 ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$")
 EXACT_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[.-][0-9A-Za-z-]+)*$")
 PLACEHOLDER_PATTERN = re.compile(r"(?:\$\{[^}]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]+\}\}|<[^>]+>)")
@@ -98,7 +100,49 @@ def _validate_success(gate_id: str, success: Any) -> None:
     )
     _require(exit_codes == [0], f"{gate_id}: schema 2 success.exit_codes must be exactly [0]")
     stdout = success.get("stdout", "any")
-    _require(stdout in STDOUT_PREDICATES, f"{gate_id}: invalid success.stdout predicate")
+    if isinstance(stdout, str):
+        _require(stdout in STDOUT_PREDICATES, f"{gate_id}: invalid success.stdout predicate")
+        return
+
+    _require(isinstance(stdout, dict) and stdout, f"{gate_id}: invalid success.stdout predicate")
+    unknown = sorted(set(stdout) - STDOUT_OBSERVATION_KEYS)
+    _require(not unknown, f"{gate_id}: unknown success.stdout observations: {', '.join(unknown)}")
+    unique_line_count = stdout.get("unique_line_count")
+    if unique_line_count is not None:
+        _require(
+            isinstance(unique_line_count, int) and not isinstance(unique_line_count, bool) and unique_line_count >= 0,
+            f"{gate_id}: success.stdout.unique_line_count must be a non-negative integer",
+        )
+    for key in ("contains_exact", "forbidden_prefixes"):
+        values = stdout.get(key, [])
+        _require(isinstance(values, list), f"{gate_id}: success.stdout.{key} must be an array")
+        _require(
+            all(isinstance(value, str) and value for value in values),
+            f"{gate_id}: success.stdout.{key} entries must be non-empty strings",
+        )
+        _require(len(values) == len(set(values)), f"{gate_id}: success.stdout.{key} contains duplicates")
+    _require(
+        unique_line_count is not None or stdout.get("contains_exact") or stdout.get("forbidden_prefixes"),
+        f"{gate_id}: success.stdout observations must be non-empty",
+    )
+
+
+def validate_toolchain_file(manifest: dict[str, Any], manifest_path: Path) -> None:
+    """Bind the repository toolchain file to the manifest's default Cargo pin."""
+
+    validate_manifest(manifest)
+    toolchain_path = manifest_path.resolve().parents[1] / "rust-toolchain.toml"
+    try:
+        value = tomllib.loads(toolchain_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ManifestError(f"cannot read toolchain pin {toolchain_path}: {exc}") from exc
+    toolchain = value.get("toolchain")
+    _require(isinstance(toolchain, dict), "rust-toolchain.toml needs a [toolchain] table")
+    expected = manifest["tool_pins"]["cargo"]
+    _require(toolchain.get("channel") == expected, f"rust-toolchain.toml channel must be {expected}")
+    components = toolchain.get("components")
+    _require(isinstance(components, list), "rust-toolchain.toml components must be an array")
+    _require(set(components) == {"clippy", "rustfmt"}, "rust-toolchain.toml must pin exactly clippy and rustfmt")
 
 
 def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -161,6 +205,11 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
             tool = gate.get("tool")
             _require(isinstance(tool, str) and tool in pins, f"{gate_id}: mapped tool must have an exact central pin")
             _require(gate.get("version") == pins[tool], f"{gate_id}: version must match tool_pins[{tool!r}]")
+            if tool.startswith("cargo-msrv-"):
+                _require(
+                    argv[:2] == ["cargo", f"+{pins[tool]}"],
+                    f"{gate_id}: MSRV gate must select the centrally pinned Cargo toolchain",
+                )
             probes = gate.get("availability_probes", [tool])
             _require(isinstance(probes, list) and probes, f"{gate_id}: availability_probes must be a non-empty array")
             _require(all(isinstance(probe, str) and probe for probe in probes), f"{gate_id}: availability probes must be non-empty strings")
@@ -168,6 +217,8 @@ def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
             _require(not unpinned_probes, f"{gate_id}: availability probes lack exact pins: {', '.join(unpinned_probes)}")
             _validate_success(gate_id, gate.get("success"))
             _require("blocked_on" not in gate, f"{gate_id}: mapped gate cannot declare blockers")
+            _require("block_reason" not in gate, f"{gate_id}: mapped gate cannot declare a block reason")
+            _require("provider" not in gate, f"{gate_id}: mapped gate cannot declare an unresolved provider")
             argv_key = tuple(argv)
             _require(argv_key not in mapped_commands, f"{gate_id}: duplicates mapped execution from {mapped_commands.get(argv_key)}")
             mapped_commands[argv_key] = gate_id
@@ -253,6 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="validate structure only")
+    mode.add_argument("--check-toolchain", action="store_true", help="validate the repository toolchain pin")
     mode.add_argument("--profile", metavar="NAME", help="report declared blockers without probing tools")
     mode.add_argument("--probe", metavar="NAME", help="report blockers and required executable availability")
     parser.add_argument("manifest", nargs="?", type=Path, default=Path("ci/local-gates.json"))
@@ -266,6 +318,10 @@ def main(argv: list[str] | None = None) -> int:
         by_id = validate_manifest(manifest)
         if args.check:
             print(json.dumps({"valid": True, "gate_count": len(by_id), "executed": False}, sort_keys=True))
+            return 0
+        if args.check_toolchain:
+            validate_toolchain_file(manifest, args.manifest)
+            print(json.dumps({"valid": True, "toolchain": manifest["tool_pins"]["cargo"], "executed": False}, sort_keys=True))
             return 0
         profile = args.profile if args.profile is not None else args.probe
         report, return_code = profile_report(manifest, by_id, profile, probe=args.probe is not None)

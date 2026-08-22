@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -79,6 +80,62 @@ class LocalGateManifestTests(unittest.TestCase):
                 invalid["gates"][0]["success"]["exit_codes"] = exit_codes
                 with self.assertRaisesRegex(local_gate_manifest.ManifestError, "must be exactly \\[0\\]"):
                     local_gate_manifest.validate_manifest(invalid)
+
+    def test_output_observations_are_closed_and_non_vacuous(self) -> None:
+        gate = self.gate("static.target-graph-android-aarch64")
+        self.assertEqual(250, gate["success"]["stdout"]["unique_line_count"])
+        self.assertIn("jni v0.22.4", gate["success"]["stdout"]["contains_exact"])
+        self.assertEqual(["objc2-app-kit v"], gate["success"]["stdout"]["forbidden_prefixes"])
+
+        for stdout in ({}, {"unknown": ["value"]}, {"unique_line_count": -1}, {"contains_exact": [""]}):
+            with self.subTest(stdout=stdout):
+                invalid = copy.deepcopy(self.manifest)
+                next(
+                    gate for gate in invalid["gates"] if gate["id"] == "static.target-graph-android-aarch64"
+                )["success"]["stdout"] = stdout
+                with self.assertRaises(local_gate_manifest.ManifestError):
+                    local_gate_manifest.validate_manifest(invalid)
+
+    def test_repository_toolchain_file_matches_the_default_cargo_pin(self) -> None:
+        local_gate_manifest.validate_toolchain_file(self.manifest, ROOT / "ci" / "local-gates.json")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "ci").mkdir()
+            manifest_path = root / "ci" / "local-gates.json"
+            manifest_path.write_text("{}", encoding="utf-8")
+            (root / "rust-toolchain.toml").write_text(
+                '[toolchain]\nchannel = "stable"\ncomponents = ["clippy", "rustfmt"]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(local_gate_manifest.ManifestError, "channel must be 1.95.0"):
+                local_gate_manifest.validate_toolchain_file(self.manifest, manifest_path)
+
+    def test_dependency_remediation_gates_are_exact_and_release_native_checks_block(self) -> None:
+        expected_msrv = {
+            "static.msrv-core": "+1.86.0",
+            "static.msrv-aggregate-default": "+1.86.0",
+            "static.msrv-tor": "+1.90.0",
+            "static.msrv-aggregate-tor": "+1.90.0",
+        }
+        for gate_id, selector in expected_msrv.items():
+            with self.subTest(gate_id=gate_id):
+                gate = self.gate(gate_id)
+                self.assertEqual(["cargo", selector], gate["argv"][:2])
+                self.assertIn("--locked", gate["argv"])
+                self.assertIn("--offline", gate["argv"])
+
+        self.assertEqual("0.10.0", self.manifest["tool_pins"]["cargo-vet"])
+        self.assertEqual("0.10.0", self.gate("security.cargo-vet")["version"])
+        self.assertEqual("blocked", self.gate("static.macos-aarch64-check")["local_state"])
+        self.assertEqual("blocked", self.gate("static.android-aarch64-native-check")["local_state"])
+
+    def test_msrv_gate_cannot_select_a_different_toolchain(self) -> None:
+        invalid = copy.deepcopy(self.manifest)
+        gate = next(gate for gate in invalid["gates"] if gate["id"] == "static.msrv-tor")
+        gate["argv"][1] = "+1.89.0"
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "centrally pinned Cargo toolchain"):
+            local_gate_manifest.validate_manifest(invalid)
 
     def test_blocked_gate_requires_typed_blockers_and_no_argv(self) -> None:
         invalid = copy.deepcopy(self.manifest)

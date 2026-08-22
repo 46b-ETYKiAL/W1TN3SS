@@ -34,6 +34,12 @@ Schema 2 distinguishes executable gates from unresolved contracts:
 - every mapped gate has an exact central tool pin, placeholder-free argv, and
   explicit exit/output success semantics; schema 2 accepts only exit code `0`
   as process success;
+- `rust-toolchain.toml` pins the default Cargo/Rust toolchain to 1.95.0 with
+  exactly the required formatter/linter components; explicit `+1.86.0` and
+  `+1.90.0` selectors bind the core/default and Tor MSRV observations;
+- macOS and Android resolver commands carry closed stdout observations: exact
+  unique-row counts, required package rows, and forbidden cross-platform
+  prefixes. A command exit alone cannot make those gates pass;
 - one workspace-test execution observes both the `unit` and `integration`
   families instead of replaying the same Rust tests under three gate names;
 - unresolved tools, inputs, secrets, targets, and providers have typed
@@ -42,6 +48,11 @@ Schema 2 distinguishes executable gates from unresolved contracts:
   reproducibility, and signing. Missing families are RED, never omitted-green;
 - exact-tag and clean-tree checks are separate predicates. A release requires
   both an exact tag and empty porcelain status, including untracked files.
+
+Native platform truth remains separate from resolver truth. The app-owned
+release profile blocks until a real macOS aarch64 compile observation and an
+exact NDK-backed Android aarch64 compile observation are attached; hosted
+workflows are corroboration only.
 
 The manifest is limited to build, test, security, SBOM, provenance, and release
 metadata. It does not authorize changes to the SDK's reporting, aggregation,

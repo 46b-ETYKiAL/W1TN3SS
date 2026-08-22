@@ -1,12 +1,14 @@
 # Local gate status
 
-The independent no-ship review was bound to local-gate tip
-`a7aadc501fcf40481a5af73b4322c73463ac06c0`, tree
-`55f34a450ae7e453592d2916a7a3816c710425f0`. The Rust runtime source inherited
-from `origin/main` is commit `847f50906d323026bb6faded931e945509b0fa17`,
-tree `4b19712be4c50b5ab77b66f4e35105546f25d8cb`. This remediation changes only
-the gate validator, its tests, and gate documentation; its new exact tip/tree
-must receive a fresh independent review before landing.
+The last reviewed local-gate lineage reached `8915ec34...` on runtime base
+`origin/main` `847f50906d323026bb6faded931e945509b0fa17`. This follow-up repairs the
+remaining composition mismatch against dependency candidate
+`e5c25ca74e3fc97a34168e2274b5ef599539a9cf`: exact Cargo/MSRV/platform gates,
+cargo-vet 0.10.0, non-vacuous resolver-output predicates, and a committed
+default toolchain pin. It changes only local gate metadata, its validator/tests,
+documentation, and `rust-toolchain.toml`; the resulting exact tip/tree must
+receive a fresh independent review after composition onto the approved
+dependency base.
 
 This is evidence for the local-gate visibility batch. It is not release
 approval. The release profile remains **RED**.
@@ -15,48 +17,50 @@ approval. The release profile remains **RED**.
 
 | Check | Exact invocation | Result |
 |---|---|---|
-| Manifest structure | `python tools/local_gate_manifest.py --check ci/local-gates.json` | PASS: schema 2, 24 typed gates; unresolved controls remain blocked |
-| Manifest tests | `python -m unittest tools/test_local_gate_manifest.py -v` | PASS: 17 adversarial tests |
+| Manifest structure | `python tools/local_gate_manifest.py --check ci/local-gates.json` | PASS under exact Python 3.12.13: schema 2, 32 typed gates; unresolved controls remain blocked |
+| Toolchain binding | `python tools/local_gate_manifest.py --check-toolchain ci/local-gates.json` | PASS: repository default 1.95.0 with exactly clippy/rustfmt |
+| Manifest tests | `python -m unittest tools/test_local_gate_manifest.py -v` | PASS: 21 adversarial tests |
 | Rust format | `cargo fmt --all -- --check` | PASS |
-| Rust lint | `cargo clippy --all-targets --all-features -- -D warnings` | PASS |
+| Rust lint | `cargo clippy --all-targets --all-features --locked --offline -- -D warnings` | PASS on dependency candidate; future-incompat warning remains release-blocking below |
 | Workspace regression | `cargo test --workspace --all-features --locked` | PASS: 305 passed, 2 intentionally ignored, 0 failed |
+| Default MSRV | exact Rust 1.86.0 core/default aggregate checks | PASS on dependency candidate |
+| Tor MSRV | exact Rust 1.90.0 transport/aggregate-Tor checks | PASS on dependency candidate |
+| Platform resolver observations | locked macOS/Android graph commands | PASS: 245/250 exact unique rows and required/forbidden package predicates |
 
-The Rust rows are the independent review evidence for the exact local-gate
-tip/tree identified above. During this remediation, the manifest structure and
-17-test suite were replayed with the locally available Python 3.12.10 runtime.
-The manifest's exact Python 3.12.13 pin remains execution authority for a
-release profile; this compatibility replay does not substitute for that pin.
+The Rust/MSRV/platform rows are author evidence for dependency candidate
+`e5c25ca...`, not evidence that this still-old-base local-gate branch contains
+those dependency bytes. Composition and fresh review are mandatory. The
+manifest structure, toolchain binding, and 21-test suite were replayed with the
+manifest's exact Python 3.12.13 runtime.
 
-The Rust commands were diagnostic evidence from the explicitly selected local
-Rust 1.95.0 installation. The repository itself still lacks an exact committed
-toolchain pin, so these results are not reproducible release authority.
+The newly committed `rust-toolchain.toml` closes the default-pin inventory gap;
+it does not by itself execute any Cargo gate or turn mapped commands into pass.
 
 ## Blocking evidence
 
-`cargo audit --deny warnings`, using cargo-audit 0.22.2 and a refreshed RustSec
-database containing 1,225 advisories, failed:
-
-| Finding | Locked crate | Dependency path | Required follow-up |
-|---|---|---|---|
-| RUSTSEC-2026-0257, browser argument injection | `webbrowser` 1.1.0 | direct runtime dependency of `itasha-report-core` | upgrade to a reviewed version at or above 1.2.2 |
-| RUSTSEC-2026-0221, unsound cross-thread tag handling | `event-listener` 5.4.1 | `tor-dirmgr` -> `arti-client` -> `itasha-report-transport-tor` | trace the first compatible fixed transitive floor and re-run Tor tests |
-| Yanked dependency warning | `spin` 0.9.8 | `lazy_static`, including `age` and Arti dependency paths | trace a non-yanked compatible resolution and review all inverse paths |
+The dependency candidate fixes the reviewed browser/event-listener advisories
+and yanked `spin` lock entry without suppression. A newer exact database exposes
+RUSTSEC-2026-0173 instead: locked `proc-macro-error2` 2.0.1 is unmaintained and
+future-incompatible through `itasha-report-core -> age -> i18n-embed-fl`.
+Release remains RED until a maintained upstream migration or separately
+reviewed replacement removes it from the exact lock; no audit ignore is allowed.
 
 The manifest release status now explicitly blocks on these missing local
 contracts instead of treating absent families or unresolved command templates
 as mapped:
 
-1. no exact committed Rust toolchain pin;
-2. no exact non-replaying local coverage contract;
-3. no fuzz targets/corpus, race harness, or mutation configuration and pins;
-4. no hermetic reproducible double-build comparison;
-5. no Route Arbiter/app-native SLSA v1 generation and verification inputs;
-6. no pinned local minisign/cosign tools, subjects, secret/OIDC providers, and
+1. no app-owned macOS aarch64 native compile observation;
+2. no exact NDK-backed Android aarch64 native compile observation;
+3. no exact non-replaying local coverage contract;
+4. no fuzz targets/corpus, race harness, or mutation configuration and pins;
+5. no hermetic reproducible double-build comparison;
+6. no Route Arbiter/app-native SLSA v1 generation and verification inputs;
+7. no pinned local minisign/cosign tools, subjects, secret/OIDC providers, and
    verification identity. The hosted workflow currently treats a missing
    minisign key as success.
 
 `python tools/local_gate_manifest.py --profile release ci/local-gates.json`
-reports 10 typed blockers and exits non-zero without executing any gate.
+reports 11 typed blockers and exits non-zero without executing any gate.
 
 Mapped invocations now use exact central tool pins and placeholder-free argv.
 The single workspace test invocation observes both unit and integration
@@ -72,7 +76,8 @@ signing gate has a passing result for this batch.
 
 ## Landing boundary
 
-This batch changes only local gate metadata, its validator/tests, and
-documentation. Dependency remediation belongs in a separate commit and review.
-No W1TN3SS runtime, consent, aggregation, encryption, crash capture, or Tor
-transmission code is changed here.
+This batch changes only local gate metadata, its validator/tests,
+`rust-toolchain.toml`, and documentation. Dependency remediation remains a
+separate commit and review, and must land first; then this branch is recomposed
+onto that exact base and replayed. No W1TN3SS runtime, consent, aggregation,
+encryption, crash capture, or Tor transmission code is changed here.
