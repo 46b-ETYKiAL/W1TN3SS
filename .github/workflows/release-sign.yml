@@ -86,7 +86,10 @@ jobs:
       # cargo-vet: fail on any dependency that is not yet vetted. The supply-chain
       # config under supply-chain/ holds the audit set + trusted publishers.
       - name: Install cargo-vet
-        run: cargo install cargo-vet --locked
+        # Pin the reviewed upstream release; `--locked` also fixes the tool's
+        # own dependency graph to the Cargo.lock shipped in that crate release.
+        # Provenance: https://github.com/mozilla/cargo-vet/releases/tag/v0.10.0
+        run: cargo install cargo-vet --locked --version 0.10.0
       - name: cargo-vet (human-audited supply chain)
         # supply-chain/config.toml is committed, so vet always runs in --locked
         # gating mode. The bootstrap (init) branch is a hard error, not a silent

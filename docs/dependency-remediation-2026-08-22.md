@@ -2,9 +2,10 @@
 
 Baseline: `origin/main` at `847f50906d323026bb6faded931e945509b0fa17`.
 
-This isolated batch updates dependency declarations and the resolved lockfile
-only. It does not change consent, reporting, crash capture, aggregation,
-encryption, or Tor transmission code.
+This isolated batch updates dependency declarations, the resolved lockfile,
+truthful MSRV metadata, CI gates, and cargo-vet audit evidence. It does not
+change consent, reporting, crash capture, aggregation, encryption, or Tor
+transmission code.
 
 ## Remediated findings
 
@@ -54,9 +55,144 @@ RSA 0.10 is still a release candidate, and `num-bigint-dig` 0.9.1 is outside
 RSA 0.9's dependency range. The bounded same-line lockfile update is therefore
 the least-risk complete remediation.
 
-No application source or manifest changed for this remediation. The embedded
-Tor version, enabled Arti features, endpoint handling, envelope bytes, consent
-gates, and privacy behavior are unchanged.
+No application source or dependency feature selection changed for this
+remediation. The embedded Tor version, enabled Arti features, endpoint
+handling, envelope bytes, consent gates, and privacy behavior are unchanged.
+
+## Effective MSRV
+
+The old workspace claim of Rust 1.78 was not true for the selected default
+graph. `webbrowser` 1.2.2 itself declares Rust 1.85, but its selected ICU 2.2
+and `idna_adapter` 1.2.2 dependencies raise the effective floor to Rust 1.86.
+An exact Rust 1.85.0 check failed closed on eight packages that declare 1.86:
+`icu_collections`, `icu_locale_core`, `icu_normalizer`,
+`icu_normalizer_data`, `icu_properties`, `icu_properties_data`,
+`icu_provider`, and `idna_adapter`.
+
+The workspace, core, and default aggregate declarations now say Rust 1.86.
+Both selected default graphs pass with an exact Rust 1.86.0 toolchain:
+
+```text
+cargo check -p itasha-report-core --locked --offline
+cargo check -p itasha-report-aggregate --no-default-features --locked --offline
+```
+
+The existing package-specific higher floors remain explicit: crash capture is
+Rust 1.88 and the optional Tor transport/aggregate `tor` graph is Rust 1.89.
+CI repeats the two default-graph checks on exactly Rust 1.86.0.
+
+## cargo-vet audit closure
+
+The release workflow now installs exactly cargo-vet 0.10.0 with `--locked`.
+The local gate used the checksum-verified upstream Windows release asset
+(SHA-256
+`a543c793a50fc3ecd69b84ea4a83a6f142a01190cf276607e09e34bd8f0f9a2e`).
+
+Published source was reviewed and recorded as `safe-to-deploy` for all nine
+packages introduced or changed by this lockfile update:
+
+- full audits: `dispatch2` 0.3.1, `jni` 0.22.4, `jni-macros` 0.22.4,
+  `objc2-app-kit` 0.3.2, `simd_cesu8` 1.2.0, and `simdutf8` 0.1.5;
+- delta audits: `event-listener` 5.4.1 -> 5.4.2, `spin` 0.9.8 -> 0.9.9,
+  and `webbrowser` 1.1.0 -> 1.2.2.
+
+No exemption was added. cargo-vet's minimizer removed the now-obsolete
+`jni` 0.21.1 exemption; the three older delta roots remain because they are
+the reviewed starting points for the corresponding delta audits. The exact
+locked gate reports: `Vetting Succeeded (6 fully audited, 3 partially audited,
+588 exempted)`. The 588 inherited bootstrap exemptions remain separate
+supply-chain backlog and are not misrepresented as source audits from this
+batch.
+
+## Platform evidence
+
+Locked target resolution was exercised locally for the changed platform
+surfaces:
+
+- macOS aarch64: 245 unique package rows, exactly `objc2-app-kit` 0.3.2 and
+  no Android `jni` row;
+- Android aarch64: 250 unique package rows, exactly `jni`/`jni-macros` 0.22.4,
+  `simd_cesu8` 1.2.0, and `simdutf8` 0.1.5, with no AppKit row.
+
+The CI workflow repeats those non-vacuous graph assertions and adds a real
+`aarch64-apple-darwin` `cargo check` on a macOS runner. That hosted macOS check
+was not executed on this Windows author machine. Android is intentionally
+resolver-validated only in this batch: no pinned NDK lane is present, so this
+evidence does not claim an Android native compile or runtime pass.
+
+### App-owned local-gate composition contract
+
+Hosted CI mirrors these checks; it is not the shipping authority. When this
+independent dependency batch is composed with the app-owned
+`ci/local-gates.json` branch, the local profile must carry the following exact
+tool/argument/observation contract (without shell placeholders or a
+skip-as-pass fallback):
+
+```json
+{
+  "profile": "dependency-remediation",
+  "hosted_workflows_are_authoritative": false,
+  "gates": [
+    {
+      "id": "static.msrv-core",
+      "tool": "cargo",
+      "version": "1.86.0",
+      "argv": ["cargo", "check", "-p", "itasha-report-core", "--locked", "--offline"],
+      "success_exit_codes": [0]
+    },
+    {
+      "id": "static.msrv-aggregate-default",
+      "tool": "cargo",
+      "version": "1.86.0",
+      "argv": ["cargo", "check", "-p", "itasha-report-aggregate", "--no-default-features", "--locked", "--offline"],
+      "success_exit_codes": [0]
+    },
+    {
+      "id": "static.target-graph-macos-aarch64",
+      "tool": "cargo",
+      "version": "1.95.0",
+      "argv": ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-apple-darwin", "--locked", "--offline", "--prefix", "none", "--format", "{p}"],
+      "observations": {"unique_rows": 245, "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_prefix": ["jni v"]},
+      "success_exit_codes": [0]
+    },
+    {
+      "id": "static.target-graph-android-aarch64",
+      "tool": "cargo",
+      "version": "1.95.0",
+      "argv": ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-linux-android", "--locked", "--offline", "--prefix", "none", "--format", "{p}"],
+      "observations": {"unique_rows": 250, "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_prefix": ["objc2-app-kit v"]},
+      "success_exit_codes": [0]
+    },
+    {
+      "id": "static.macos-aarch64-check",
+      "tool": "cargo",
+      "version": "1.95.0",
+      "argv": ["cargo", "check", "-p", "itasha-report-core", "--target", "aarch64-apple-darwin", "--locked"],
+      "requires": ["macos host", "aarch64-apple-darwin rust target"],
+      "availability_policy": "block",
+      "success_exit_codes": [0]
+    },
+    {
+      "id": "static.android-aarch64-native-check",
+      "local_state": "blocked",
+      "blocked_on": ["exact Android NDK/toolchain pin", "native target compile contract"],
+      "availability_policy": "block"
+    },
+    {
+      "id": "security.cargo-vet",
+      "tool": "cargo-vet",
+      "version": "0.10.0",
+      "argv": ["cargo", "vet", "--locked"],
+      "success_exit_codes": [0]
+    }
+  ]
+}
+```
+
+The macOS check is typed unavailable on the current Windows host and the
+Android native check is typed blocked, so neither can be collapsed into a
+green resolver result. A local release profile remains RED until its required
+host/toolchain evidence is attached.
 
 ## Verification contract
 
@@ -68,10 +204,15 @@ Landing requires all of the following evidence:
    Tor-on/Tor-off variants;
 4. `cargo audit --deny warnings` — must pass with no `spin` warning and no new
    ignore;
-5. adversarial review of the `webbrowser` platform dependency delta and the
-   Arti/event-listener/spin runtime and feature paths.
+5. exact Rust 1.86.0 checks for core and default aggregate;
+6. `cargo vet --locked` with cargo-vet 0.10.0 and no unvetted changed package;
+7. exact macOS/Android target-graph assertions plus the hosted macOS compile
+   check; and
+8. adversarial review of the `webbrowser` platform dependency delta, local
+   audit records, MSRV proof, and the Arti/event-listener/spin paths.
 
-This batch must not be represented as release-ready unless all five items pass.
+This author batch requires a fresh actor-not-author review before landing. The
+hosted macOS check must also pass; the local graph proof is not a substitute.
 
 Captured results for this branch:
 
@@ -83,7 +224,16 @@ Captured results for this branch:
 - aggregate feature split: PASS (38 no-default-feature tests and 39 Tor-feature
   tests); the no-default graph contains no `spin`, while the Tor-enabled graph
   contains exactly `spin` 0.9.9 through `lazy_static/spin_no_std`;
+- exact Rust 1.86.0 MSRV checks: PASS for core and default aggregate; exact
+  Rust 1.85.0 fails on the selected Rust-1.86 ICU/idna packages as expected;
+- cargo-vet 0.10.0 `--locked`: PASS (6 full audits, 3 delta audits, 588
+  inherited exemptions); no new exemption, obsolete `jni` 0.21.1 exemption
+  removed;
+- target graphs: PASS (245 unique macOS rows, 250 unique Android rows, exact
+  platform packages and no cross-platform leakage); hosted macOS compile is
+  pending CI and Android native compile/runtime is outside this bounded batch;
 - locked metadata and dependency-tree resolution: PASS; the all-feature
   workspace graph contains one `spin` package row, at 0.9.9;
-- cargo-audit 0.22.2 with 1,225 freshly fetched RustSec advisories and 601
-  locked dependencies: PASS with `--deny warnings`; no new ignore was added.
+- cargo-audit 0.22.2 with 1,225 cached RustSec advisories and 601 locked
+  dependencies: PASS with `--deny warnings --no-fetch`; no new ignore was
+  added.

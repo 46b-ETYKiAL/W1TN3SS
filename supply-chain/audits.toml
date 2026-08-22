@@ -1,4 +1,56 @@
 
 # cargo-vet audits file
 
-[audits]
+[[audits.dispatch2]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.3.1"
+notes = "Audited the published 0.3.1 source against safe-to-deploy, focusing on generated libdispatch declarations, queue/source/group/semaphore/data/object ownership wrappers, block lifetimes, Send/Sync bounds, and handwritten unsafe sites. Unsafe operations are constrained to the advertised Apple libdispatch FFI; unsafe_op_in_unsafe_fn is denied and no unrelated ambient capability exists."
+
+[[audits.event-listener]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "5.4.1 -> 5.4.2"
+notes = "Reviewed the published 5.4.1 -> 5.4.2 source delta: intrusive-list replacement, no_std spinlock fallback, and corrected StackSlot Send/Sync bounds. The W1TN3SS all-feature path enables std, so the documented no_std fallback is not selected; no new ambient capability was introduced."
+
+[[audits.jni]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.22.4"
+notes = "Audited the published 0.22.4 source against safe-to-deploy, focusing on JNI function-table calls, local/global/weak reference ownership, array element guards, JavaVM attach/detach guards, exception policy, descriptor/signature validation, raw-cast contracts, and platform VM loading. JNI/VM access is the advertised capability; safe wrappers enforce ownership and exception invariants, while raw ABI entry points retain explicit unsafe caller contracts."
+
+[[audits.jni-macros]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.22.4"
+notes = "Audited the published 0.22.4 proc-macro source and generated-code templates for bind_java_type, native_method, signatures, MUTF-8 strings, and symbol mangling. Generated unsafe sites preserve JNI type, reference, lifetime, exception, and caller-safety contracts; the build script only selects rustc cfgs and no filesystem/network/process capability is emitted."
+
+[[audits.objc2-app-kit]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.3.2"
+notes = "Audited the published 0.3.2 package against safe-to-deploy, inspecting all handwritten AppKit glue and the generated binding patterns across modules; checked object ownership/Retained conversions, main-thread markers, FFI signatures, feature gates, and unsafe method boundaries. The W1TN3SS path enables only std, NSWorkspace, and NSRunningApplication; AppKit FFI is the advertised capability and unsafe_op_in_unsafe_fn is denied."
+
+[[audits.simd_cesu8]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "1.2.0"
+notes = "Audited the published 1.2.0 source against safe-to-deploy. Checked scalar/word/SIMD bounds, alignment-independent loads, output-capacity proofs, UTF-8/MUTF-8 conversion invariants, architecture dispatch, and all 30 unsafe blocks with their local safety arguments. No ambient filesystem, network, or process capability."
+
+[[audits.simdutf8]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.1.5"
+notes = "Audited the published 0.1.5 source against safe-to-deploy. Checked x86 AVX2/SSE4.2 feature detection, vector load bounds and tail handling, validation-state transitions, scalar compatibility path, and unchecked UTF-8 construction only after successful validation. No ambient filesystem, network, or process capability."
+
+[[audits.spin]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "0.9.8 -> 0.9.9"
+notes = "Reviewed the published 0.9.8 -> 0.9.9 source delta. The only runtime change wraps Once in ManuallyDrop before assume_init_read, preventing the prior double-drop; added tests exercise initialized boxed extraction. No new ambient capability."
+
+[[audits.webbrowser]]
+who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "1.1.0 -> 1.2.2"
+notes = "Reviewed the published 1.1.0 -> 1.2.2 source delta across all seven platform modules. Checked Android typed-JNI ownership/casts, macOS typed AppKit launch APIs, Windows buffer-length handling, Unix command construction, and every changed unsafe/FFI site. Browser process launch is the advertised capability; no hidden network or filesystem capability was added."

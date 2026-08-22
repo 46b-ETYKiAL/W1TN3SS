@@ -71,6 +71,91 @@ jobs:
         run: cargo test --all --locked
 
   # ---------------------------------------------------------------------------
+  # msrv: prove the declared default-graph floor with the exact Rust release.
+  # Higher-floor optional crates have their own explicit rust-version values:
+  # crash capture is 1.88 and the Tor transport is 1.89.
+  # ---------------------------------------------------------------------------
+  msrv:
+    name: MSRV 1.86.0 (core / aggregate default)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install exact MSRV toolchain
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.86.0
+
+      - name: Check core at the declared MSRV
+        run: cargo check -p itasha-report-core --locked
+
+      - name: Check aggregate default graph at the declared MSRV
+        run: cargo check -p itasha-report-aggregate --no-default-features --locked
+
+  # ---------------------------------------------------------------------------
+  # platform-dependency-graphs: webbrowser 1.2.2 changes its macOS and Android
+  # dependency surfaces. Resolve both graphs and assert the exact platform-only
+  # packages. This is resolver evidence, not an Android compile/runtime claim.
+  # ---------------------------------------------------------------------------
+  platform-dependency-graphs:
+    name: macOS / Android dependency graphs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.95.0
+
+      - name: Resolve and assert macOS graph
+        run: |
+          set -euo pipefail
+          cargo tree -p itasha-report-core --target aarch64-apple-darwin --locked --prefix none --format '{p}' | sort -u > macos-deps.txt
+          grep -Fxq 'objc2-app-kit v0.3.2' macos-deps.txt
+          if grep -Eq '^jni v' macos-deps.txt; then
+            echo '::error::Android JNI dependency leaked into the macOS graph'
+            exit 1
+          fi
+
+      - name: Resolve and assert Android graph
+        run: |
+          set -euo pipefail
+          cargo tree -p itasha-report-core --target aarch64-linux-android --locked --prefix none --format '{p}' | sort -u > android-deps.txt
+          grep -Fxq 'jni v0.22.4' android-deps.txt
+          grep -Fxq 'jni-macros v0.22.4 (proc-macro)' android-deps.txt
+          grep -Fxq 'simd_cesu8 v1.2.0' android-deps.txt
+          grep -Fxq 'simdutf8 v0.1.5' android-deps.txt
+          if grep -Eq '^objc2-app-kit v' android-deps.txt; then
+            echo '::error::macOS AppKit dependency leaked into the Android graph'
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------
+  # macos-check: compile the changed macOS AppKit path on a real macOS runner.
+  # Android remains graph-validated above until a separately pinned NDK lane is
+  # available; the workflow deliberately does not call that resolver proof a
+  # compile or runtime pass.
+  # ---------------------------------------------------------------------------
+  macos-check:
+    name: macOS aarch64 compile check
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install Rust toolchain + macOS target
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.95.0
+          targets: aarch64-apple-darwin
+
+      - name: Compile-check core macOS dependency path
+        run: cargo check -p itasha-report-core --target aarch64-apple-darwin --locked
+
+  # ---------------------------------------------------------------------------
   # coverage: line-coverage floor. cargo-llvm-cov over the workspace must clear
   # the --fail-under-lines floor. Structurally-uncoverable surfaces (the live
   # Tor onion bootstrap/connect, the native out-of-process minidump capture, and
