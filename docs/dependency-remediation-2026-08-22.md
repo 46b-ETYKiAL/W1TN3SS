@@ -94,6 +94,8 @@ The release workflow now installs exactly cargo-vet 0.10.0 with `--locked`.
 The local gate used the checksum-verified upstream Windows release asset
 (SHA-256
 `a543c793a50fc3ecd69b84ea4a83a6f142a01190cf276607e09e34bd8f0f9a2e`).
+The release workflow also pins cargo-auditable 0.7.5, the current signed
+upstream release, instead of resolving an unbounded tool version.
 
 Published source was reviewed and recorded as `safe-to-deploy` for all nine
 packages introduced or changed by this lockfile update:
@@ -111,6 +113,18 @@ locked gate reports: `Vetting Succeeded (6 fully audited, 3 partially audited,
 supply-chain backlog and are not misrepresented as source audits from this
 batch.
 
+The follow-on age 0.12 migration adds no exemption. Exact Mozilla audit
+evidence for `fluent` 0.17.0, `fluent-bundle` 0.16.0, and `fluent-syntax`
+0.12.0 is pinned in `supply-chain/imports.lock`. Local delta audits cover
+`age`, `age-core`, `bech32`, `i18n-embed`, `i18n-embed-fl`, `nom`, and `syn`;
+local full audits cover both maintained proc-macro-error3 crates and the seven
+new cryptographic/support crates. The exact cumulative locked gate now reports
+`Vetting Succeeded (57 fully audited, 15 partially audited, 531 exempted)`.
+The imported evidence therefore removes 57 inherited exemptions while keeping
+every remaining exemption visible as debt. `.gitattributes` forces LF for the
+cargo-vet ledger so this same command is portable to ordinary Windows
+checkouts.
+
 ## Platform evidence
 
 Locked target resolution was exercised locally for the changed platform
@@ -127,24 +141,33 @@ was not executed on this Windows author machine. Android is intentionally
 resolver-validated only in this batch: no pinned NDK lane is present, so this
 evidence does not claim an Android native compile or runtime pass.
 
-## Newly exposed upstream release blocker
+## Upstream release-blocker closure
 
-The current all-feature locked clippy run is source-clean, but Cargo 1.98 emits
-a future-incompatibility report for `proc-macro-error2` 2.0.1. The exact path is
-`itasha-report-core -> age 0.11.3 -> i18n-embed-fl 0.9.4 ->
-proc-macro-error2 2.0.1`. RustSec classifies every version of that macro crate
-as unmaintained in RUSTSEC-2026-0173, and Rust now warns that its private
-`proc_macro` re-export will become a hard compiler error.
+RUSTSEC-2026-0173 and Cargo's future-incompatibility warning were caused by the
+exact path `itasha-report-core -> age 0.11.3 -> i18n-embed-fl 0.9.4 ->
+proc-macro-error2 2.0.1`. The maintained upstream line now closes that root
+cause without a suppression or local fork: `age` 0.12.0 resolves
+`i18n-embed-fl` 0.10.1, which uses `proc-macro-error3` 3.1.0 and `syn` 3.0.3.
+The abandoned `proc-macro-error2` and `proc-macro-error-attr2` packages are
+absent from the locked graph, and the RUSTSEC-2026-0173 ignore has been removed.
 
-This is pre-existing build-time dependency debt; it is not introduced by the
-browser/event-listener/spin remediation and no affected macro code is linked
-into the shipped library. It is nevertheless a real release-maintenance
-blocker and must not be hidden by the earlier cached audit statement. The
-current official `age` 0.12 line still uses `i18n-embed-fl` 0.10, which still
-depends on the same unmaintained crate, so an unreviewed major upgrade would
-not close it. Release authority remains RED until a separately reviewed
-upstream migration or bounded maintained replacement removes the dependency;
-no audit ignore or local fork is introduced by this batch.
+This is a reviewed dependency migration rather than an advisory-only update.
+It adds the upstream age 0.12 tag/tagpq implementation and its AES-GCM, HPKE,
+and ML-KEM primitives to the compiled dependency graph even though W1TN3SS
+continues to use X25519 with `default-features = false`. The product's exact
+X25519 encrypt/decrypt contracts and the full all-feature workspace suite pass.
+Every changed package is therefore covered by pinned Mozilla cargo-vet import
+evidence or a source-reviewed local full/delta audit; no new exemption is used.
+
+The independent cryptographic source review recorded two scope boundaries.
+POLYVAL's optional `zeroize` feature does not fully clear every accelerated
+backend, and age's tagpq path does not enable `ml-kem/zeroize`. W1TN3SS does
+not construct tag/tagpq identities or recipients: its production contract is
+still X25519, and these optional zeroization paths are not enabled or claimed.
+The audit records therefore certify deployment safety without claiming formal
+cryptographic validation or comprehensive post-drop clearing for unused PQ
+types. Any future tag/tagpq enablement must first add a separately reviewed
+secret-lifecycle contract and memory-remanence tests.
 
 ### App-owned local-gate composition contract
 
@@ -275,9 +298,19 @@ Captured results for this branch:
   pending CI and Android native compile/runtime is outside this bounded batch;
 - locked metadata and dependency-tree resolution: PASS; the all-feature
   workspace graph contains one `spin` package row, at 0.9.9;
-- cargo-audit 0.22.2 with the earlier cached 1,225-advisory database and 601
-  locked dependencies reported PASS with `--deny warnings --no-fetch`, and no
-  ignore was added. That result is no longer credited as release authority:
-  the official current RustSec database contains RUSTSEC-2026-0173 for locked
-  `proc-macro-error2` 2.0.1. A fresh audit must remain RED until that dependency
-  is removed rather than suppressed.
+- the follow-on upstream migration resolves `age` 0.12.0,
+  `i18n-embed-fl` 0.10.1, `proc-macro-error3` 3.1.0, and `syn` 3.0.3; the
+  abandoned proc-macro packages are absent;
+- the migrated graph was rechecked with exact rustc 1.86.0
+  (`05f9846f893b09a1be1fc8560e33fc3c815cfecb`) for core and aggregate-default,
+  and exact rustc 1.90.0
+  (`1159e78c4747b02ef996e55082b704c09b970588`) for Tor transport and
+  Tor-enabled aggregate; all four locked offline checks pass;
+- cargo-audit 0.22.2 with the refreshed 1,225-advisory RustSec database scanned
+  the 607-package locked graph and passed with `--deny warnings`; the former
+  RUSTSEC-2026-0173 ignore is removed;
+- full locked all-feature workspace tests pass on the migrated graph. The
+  exact cargo-vet 0.10.0 locked gate passes with 57 fully audited, 15 partially
+  audited, and 531 inherited exemptions. The cryptographic subset also passed
+  an independent source review; final actor review of the composed batch is
+  still required.

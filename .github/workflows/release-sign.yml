@@ -77,7 +77,8 @@ jobs:
         # management.md silent-drift rule).
         run: |
           cargo install cargo-audit --locked --version 0.22.2
-          cargo install cargo-auditable --locked
+          # Current signed upstream release, published 2026-05-21.
+          cargo install cargo-auditable --locked --version 0.7.5
 
       # cargo-audit: fail on any RUSTSEC advisory affecting the locked tree.
       - name: cargo-audit (known-vuln gate)
@@ -93,8 +94,8 @@ jobs:
       - name: cargo-vet (audit + inherited-exemption ledger)
         # supply-chain/config.toml is committed, so vet always runs in --locked
         # gating mode. The bootstrap (init) branch is a hard error, not a silent
-        # warn-and-pass: any dependency lacking a valid audit, trusted import,
-        # or explicit inherited exemption must fail. The 588 inherited
+        # warn-and-pass: any dependency lacking a valid audit, pinned import,
+        # or explicit inherited exemption must fail. The remaining inherited
         # exemptions are tracked debt and are not described as source audits.
         run: |
           if [ ! -f supply-chain/config.toml ]; then
@@ -117,6 +118,9 @@ jobs:
   # ---------------------------------------------------------------------------
   build-and-sign:
     name: build + sign release artifacts
+    # A tag build must not create or sign artifacts while the dependency gate
+    # is failing. Ordinary `needs` semantics are intentionally fail-closed.
+    needs: [supply-chain]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

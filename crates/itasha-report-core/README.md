@@ -168,7 +168,7 @@ is **no vendor LLM / telemetry / SaaS SDK** (AES Clause 5).
 | `serde` / `serde_json` | Config + envelope (de)serialization | none |
 | `rand` (pinned `=0.8.6`) | OS CSPRNG behind the ephemeral, **unlinkable** per-report nonce | none (local entropy) |
 | `ureq` (rustls, pure-Rust) | The single hardened HTTP transport | a self-hosted endpoint the **host** configures |
-| `age` (X25519, pure-safe-Rust, `default-features = false`) | E2E-encrypt the scrubbed payload to a developer public key | none (local crypto; the developer private key is out-of-band) |
+| `age` 0.12 (X25519, pure Rust, `default-features = false`) | E2E-encrypt the scrubbed payload to a developer public key | none (local crypto; the developer private key is out-of-band) |
 | `webbrowser` | Launch the user's browser for the GitHub Issue-Form | none (hands off to the user's browser) |
 | `directories` | Platform-aware home / config-dir detection | none |
 | `proptest` (dev-only) | Sanitizer property tests | none |
@@ -178,7 +178,8 @@ All dependencies are pinned exact in `Cargo.toml`. `age` is pulled with
 `default-features = false` (no `ssh` / `rsa` / `cli-common` surface) so this
 crate stays `#![forbid(unsafe_code)]`-clean. Supply-chain hardening
 (`cargo audit` + `cargo vet` + `cargo auditable`) runs in
-`.github/workflows/release-sign.yml`; the one documented `cargo audit` ignore
-(`.cargo/audit.toml`, RUSTSEC-2026-0173) is a build-time-only unmaintained
-advisory on `age`'s localization proc-macro with no runtime exposure and no
-available fix.
+`.github/workflows/release-sign.yml`. The upstream `age` 0.12 / `i18n-embed-fl`
+0.10.1 line replaces abandoned `proc-macro-error2` with maintained
+`proc-macro-error3`, so RUSTSEC-2026-0173 is absent and no ignore is used for
+it. The remaining narrowly scoped audit exceptions belong only to the
+opt-in Arti transport graph and are documented in `.cargo/audit.toml`.

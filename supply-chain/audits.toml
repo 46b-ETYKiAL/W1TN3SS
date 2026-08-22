@@ -1,6 +1,30 @@
 
 # cargo-vet audits file
 
+[[audits.aes-gcm]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.10.3"
+notes = "Full exact-source review. No unsafe, build script, generated code, or ambient capability. Reviewed length bounds, constant-time tag comparison, and authenticate-before-CTR decryption behavior that closes RUSTSEC-2023-0096."
+
+[[audits.age]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "0.11.3 -> 0.12.0"
+notes = "Reviewed the published 0.11.3 to 0.12.0 delta, including X25519 compatibility, new P-256 and ML-KEM hybrid recipient implementations, explicit input-length and stanza validation, zeroization, LimitedReader overrun refusal, plugin-name hardening before process lookup, and the added known-answer vectors. The W1TN3SS path keeps default features disabled and focused plus end-to-end encryption tests passed."
+
+[[audits.age-core]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "0.11.0 -> 0.12.0"
+notes = "Reviewed the published 0.11.0 to 0.12.0 delta: HPKE and Bech32 primitives, nom 8 parser migration, stanza and file-key length validation, secret handling, and plugin name/process boundaries. The sole unchecked UTF-8 conversion remains guarded by the exact ASCII predicate; no new unadvertised ambient capability was introduced."
+
+[[audits.bech32]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "0.9.1 -> 0.11.1"
+notes = "Reviewed the published 0.9.1 to 0.11.1 API rewrite: HRP validation, checksum engines, case rules, iterator encoding and decoding, length bounds, and allocation behavior. No unsafe or ambient capability exists; W1TN3SS and age exact key round trips passed."
+
 [[audits.dispatch2]]
 who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
 criteria = "safe-to-deploy"
@@ -12,6 +36,36 @@ who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
 criteria = "safe-to-deploy"
 delta = "5.4.1 -> 5.4.2"
 notes = "Reviewed the published 5.4.1 -> 5.4.2 source delta: intrusive-list replacement, no_std spinlock fallback, and corrected StackSlot Send/Sync bounds. The W1TN3SS all-feature path enables std, so the documented no_std fallback is not selected; no new ambient capability was introduced."
+
+[[audits.ghash]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.5.1"
+notes = "Full exact-source review. Safe fixed-size byte-order adapter over POLYVAL, including new_with_init_block. No unsafe, build script, generated code, or ambient capability; this independently covers exact 0.5.1 beyond nearby ISRG 0.5.0 provenance."
+
+[[audits.hpke]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.12.0"
+notes = "Full deployed-source review including the product alloc+p256 path. No unsafe, build script, or ambient capability. Reviewed P-256 parsing, checked nonce exhaustion, bounded KDF outputs, fixed-length parsing, and secret zeroization. This supply-chain certification is not a formal cryptographic-correctness audit."
+
+[[audits.hybrid-array]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.2.3"
+notes = "Full exact-source review of ArraySize contracts, transparent layout casts, splits and chunks, flattening, MaybeUninit construction, panic and error guards, and optional bytemuck implementations. Length, layout, initialization, and drop invariants hold; no ambient capability exists."
+
+[[audits.i18n-embed]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "0.15.4 -> 0.16.0"
+notes = "Reviewed the published 0.15.4 to 0.16.0 delta. Production changes are confined to asset lookup, locale negotiation and fluent request plumbing; filesystem reads remain the explicitly advertised file-system asset feature. No unsafe, network, or subprocess capability was added."
+
+[[audits.i18n-embed-fl]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "0.9.4 -> 0.10.1"
+notes = "Reviewed the published 0.9.4 to 0.10.1 procedural-macro delta, including migration from abandoned proc-macro-error2 to maintained proc-macro-error3, fluent resource parsing, generated message code, and compile-time package-name use. No unsafe, network, filesystem-write, or subprocess capability was added."
 
 [[audits.jni]]
 who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
@@ -25,11 +79,47 @@ criteria = "safe-to-deploy"
 version = "0.22.4"
 notes = "Audited the published 0.22.4 proc-macro source and generated-code templates for bind_java_type, native_method, signatures, MUTF-8 strings, and symbol mangling. Generated unsafe sites preserve JNI type, reference, lifetime, exception, and caller-safety contracts; the build script only selects rustc cfgs and no filesystem/network/process capability is emitted."
 
+[[audits.kem]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.3.0-pre.0"
+notes = "Full exact-source review. This is a small trait-only crate that forbids unsafe and has no implementation, build script, generated code, or ambient capability."
+
+[[audits.ml-kem]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.2.3"
+notes = "Full exact-source review of conversion, flatten and unflatten helpers, fixed-size decapsulation validation, fallback selection, and product std+deterministic configuration. Bounds, layout, and initialization invariants hold; no build script or ambient capability. This certification does not assert formal FIPS conformance."
+
+[[audits.nom]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "7.1.3 -> 8.0.0"
+notes = "Reviewed the published 7.1.3 to 8.0.0 parser rewrite, including Parser trait migration, streaming and complete modes, bounded repetition, integer and float parsing, error propagation, and the four new unchecked string splits. Each unchecked split is guarded by a byte index from str find or the validated end boundary; no ambient capability exists."
+
 [[audits.objc2-app-kit]]
 who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
 criteria = "safe-to-deploy"
 version = "0.3.2"
 notes = "Audited the published 0.3.2 package against safe-to-deploy, inspecting all handwritten AppKit glue and the generated binding patterns across modules; checked object ownership/Retained conversions, main-thread markers, FFI signatures, feature gates, and unsafe method boundaries. The W1TN3SS path enables only std, NSWorkspace, and NSRunningApplication; AppKit FFI is the advertised capability and unsafe_op_in_unsafe_fn is denied."
+
+[[audits.polyval]]
+who = "Codex W1TN3SS independent crypto reviewer <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "0.6.2"
+notes = "Full exact-source review of soft, x86 PCLMUL, and AArch64 PMULL backends. Runtime feature tokens govern union access and target-feature calls; exact 16-byte loads and vector transmutations preserve validity. No ambient capability. The product does not enable optional zeroize; this audit does not claim backend state zeroization."
+
+[[audits.proc-macro-error-attr3]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "3.1.0"
+notes = "Audited the published 3.1.0 proc-macro attribute source: token-only attribute/signature/body parsing, setting validation, compile_error generation, and unwind wrapper expansion. The crate has no unsafe, build script, filesystem, network, subprocess, or runtime environment capability."
+
+[[audits.proc-macro-error3]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+version = "3.1.0"
+notes = "Audited the published 3.1.0 source across diagnostic construction, thread-local error and dummy state, stable and nightly emission, syn conversion, entry-point panic containment, and exported token macros. No unsafe, build script, filesystem, network, subprocess, or runtime environment capability exists; generated output is limited to diagnostics and caller-supplied tokens."
 
 [[audits.simd_cesu8]]
 who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
@@ -49,8 +139,14 @@ criteria = "safe-to-deploy"
 delta = "0.9.8 -> 0.9.9"
 notes = "Reviewed the published 0.9.8 -> 0.9.9 source delta. The only runtime change wraps Once in ManuallyDrop before assume_init_read, preventing the prior double-drop; added tests exercise initialized boxed extraction. No new ambient capability."
 
+[[audits.syn]]
+who = "Codex W1TN3SS upstream-remediation author <46b.AbandonSomething@proton.me>"
+criteria = "safe-to-deploy"
+delta = "2.0.118 -> 3.0.3"
+notes = "Reviewed the published 2.0.118 to 3.0.3 parser delta, including Rust 2024 safety syntax, frontmatter and item parsing, generated fold visit clone hash support, token-buffer cursor invariants, thread-bound state, and span-lifetime conversions. New unsafe is limited to the established bounded token-buffer cursor advance; production code has no filesystem, network, or subprocess capability."
+
 [[audits.webbrowser]]
 who = "Codex dependency-remediation author <46b.AbandonSomething@proton.me>"
 criteria = "safe-to-deploy"
 delta = "1.1.0 -> 1.2.2"
-notes = "Reviewed the published 1.1.0 -> 1.2.2 source delta across all seven platform modules. Checked Android typed-JNI ownership/casts, macOS typed AppKit launch APIs, Windows buffer-length handling, Unix command construction, and every changed unsafe/FFI site. Browser process launch is the advertised capability; no hidden network or filesystem capability was added."
+notes = "Reviewed the published 1.1.0 -> 1.2.2 source delta across six platform modules plus common.rs. Checked Android typed-JNI ownership/casts, macOS typed AppKit launch APIs, Windows buffer-length handling, Unix command construction, and every changed unsafe/FFI site. Browser process launch is the advertised capability; no hidden network or filesystem capability was added."
