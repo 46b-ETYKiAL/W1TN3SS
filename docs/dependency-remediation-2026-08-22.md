@@ -208,23 +208,23 @@ skip-as-pass fallback):
     {
       "id": "static.target-graph-macos-aarch64",
       "tool": "cargo",
-      "version": "1.95.0",
+      "version": "1.98.0",
       "argv": ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-apple-darwin", "--locked", "--offline", "--prefix", "none", "--format", "{p}"],
-      "observations": {"unique_rows": 245, "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_prefix": ["jni v"]},
+      "observations": {"unique_rows": 275, "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_prefix": ["jni v"]},
       "success_exit_codes": [0]
     },
     {
       "id": "static.target-graph-android-aarch64",
       "tool": "cargo",
-      "version": "1.95.0",
+      "version": "1.98.0",
       "argv": ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-linux-android", "--locked", "--offline", "--prefix", "none", "--format", "{p}"],
-      "observations": {"unique_rows": 250, "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_prefix": ["objc2-app-kit v"]},
+      "observations": {"unique_rows": 279, "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_prefix": ["objc2-app-kit v"]},
       "success_exit_codes": [0]
     },
     {
       "id": "static.macos-aarch64-check",
       "tool": "cargo",
-      "version": "1.95.0",
+      "version": "1.98.0",
       "argv": ["cargo", "check", "-p", "itasha-report-core", "--target", "aarch64-apple-darwin", "--locked"],
       "requires": ["macos host", "aarch64-apple-darwin rust target"],
       "availability_policy": "block",
@@ -302,7 +302,7 @@ Captured results for this branch:
 - cargo-vet 0.10.0 `--locked`: PASS (6 full audits, 3 delta audits, 588
   inherited exemptions); no new exemption, obsolete `jni` 0.21.1 exemption
   removed;
-- target graphs: PASS (245 unique macOS rows, 250 unique Android rows, exact
+- target graphs: PASS (275 unique macOS rows, 279 unique Android rows, exact
   platform packages and no cross-platform leakage); hosted macOS compile is
   pending CI and Android native compile/runtime is outside this bounded batch;
 - locked metadata and dependency-tree resolution: PASS; the all-feature
@@ -323,3 +323,9 @@ Captured results for this branch:
   audited, and 531 inherited exemptions. The cryptographic subset also passed
   an independent source review; final actor review of the composed batch is
   still required.
+- exact current Rust 1.98.0 (`rustc` commit
+  `88d9e12ae178fab0fb5cc050a94da85685d449ea`) passes format, locked
+  all-target/all-feature clippy, all-feature workspace tests, and both target
+  graph resolutions. `rust-toolchain.toml`, CI, and release jobs use that exact
+  compiler rather than the moving `stable` channel; the declared 1.86/1.90
+  MSRV lanes remain separate and unchanged.

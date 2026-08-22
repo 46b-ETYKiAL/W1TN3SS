@@ -42,12 +42,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain (stable + rustfmt + clippy)
-        # SHA-pinned (dtolnay/rust-toolchain master); the channel is selected by
-        # the `toolchain:` input, not the ref, so the SHA can be immutable.
+      - name: Install exact current Rust toolchain + rustfmt + clippy
+        # SHA-pinned action and exact tested compiler; neither authority floats.
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: stable
+          toolchain: 1.98.0
           components: rustfmt, clippy
 
       - name: Cache cargo registry + git + build
@@ -131,7 +130,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: 1.95.0
+          toolchain: 1.98.0
 
       - name: Resolve and assert macOS graph
         run: |
@@ -172,7 +171,7 @@ jobs:
       - name: Install Rust toolchain + macOS target
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: 1.95.0
+          toolchain: 1.98.0
           targets: aarch64-apple-darwin
 
       - name: Compile-check core macOS dependency path
@@ -193,11 +192,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain (stable + llvm-tools)
-        # SHA-pinned (dtolnay/rust-toolchain master); channel via `toolchain:`.
+      - name: Install exact current Rust toolchain + llvm-tools
+        # SHA-pinned action and exact tested compiler; neither authority floats.
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: stable
+          toolchain: 1.98.0
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov + cargo-nextest

@@ -51,11 +51,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain
-        # SHA-pinned (dtolnay/rust-toolchain master); channel via `toolchain:`.
+      - name: Install exact current Rust toolchain
+        # SHA-pinned action and exact tested compiler; neither authority floats.
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: stable
+          toolchain: 1.98.0
 
       - name: Cache cargo registry + git
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -132,11 +132,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain
-        # SHA-pinned (dtolnay/rust-toolchain master); channel via `toolchain:`.
+      - name: Install exact current Rust toolchain
+        # SHA-pinned action and exact tested compiler; neither authority floats.
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: stable
+          toolchain: 1.98.0
 
       - name: Build release binaries (locked)
         run: cargo build --release --workspace --locked
