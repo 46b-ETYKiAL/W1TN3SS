@@ -78,8 +78,15 @@ cargo check -p itasha-report-aggregate --no-default-features --locked --offline
 ```
 
 The existing package-specific higher floors remain explicit: crash capture is
-Rust 1.88 and the optional Tor transport/aggregate `tor` graph is Rust 1.89.
-CI repeats the two default-graph checks on exactly Rust 1.86.0.
+Rust 1.88 and the optional Tor transport/aggregate `tor` graph is Rust 1.90.
+Arti itself declares 1.89, but locked `typed-index-collections` 3.5.0 on the
+production path declares 1.90. CI repeats the two default-graph checks on
+exactly Rust 1.86.0 and both Tor-graph checks on exactly Rust 1.90.0.
+
+The exact Rust 1.90.0 checks were also executed locally against the locked
+graph. `itasha-report-transport-tor` passed in 3m51s and
+`itasha-report-aggregate --features tor` passed in 1m01s. No dependency or
+feature changed during either check.
 
 ## cargo-vet audit closure
 
@@ -119,6 +126,25 @@ The CI workflow repeats those non-vacuous graph assertions and adds a real
 was not executed on this Windows author machine. Android is intentionally
 resolver-validated only in this batch: no pinned NDK lane is present, so this
 evidence does not claim an Android native compile or runtime pass.
+
+## Newly exposed upstream release blocker
+
+The current all-feature locked clippy run is source-clean, but Cargo 1.98 emits
+a future-incompatibility report for `proc-macro-error2` 2.0.1. The exact path is
+`itasha-report-core -> age 0.11.3 -> i18n-embed-fl 0.9.4 ->
+proc-macro-error2 2.0.1`. RustSec classifies every version of that macro crate
+as unmaintained in RUSTSEC-2026-0173, and Rust now warns that its private
+`proc_macro` re-export will become a hard compiler error.
+
+This is pre-existing build-time dependency debt; it is not introduced by the
+browser/event-listener/spin remediation and no affected macro code is linked
+into the shipped library. It is nevertheless a real release-maintenance
+blocker and must not be hidden by the earlier cached audit statement. The
+current official `age` 0.12 line still uses `i18n-embed-fl` 0.10, which still
+depends on the same unmaintained crate, so an unreviewed major upgrade would
+not close it. Release authority remains RED until a separately reviewed
+upstream migration or bounded maintained replacement removes the dependency;
+no audit ignore or local fork is introduced by this batch.
 
 ### App-owned local-gate composition contract
 
@@ -179,6 +205,20 @@ skip-as-pass fallback):
       "availability_policy": "block"
     },
     {
+      "id": "static.msrv-tor",
+      "tool": "cargo",
+      "version": "1.90.0",
+      "argv": ["cargo", "check", "-p", "itasha-report-transport-tor", "--locked", "--offline"],
+      "success_exit_codes": [0]
+    },
+    {
+      "id": "static.msrv-aggregate-tor",
+      "tool": "cargo",
+      "version": "1.90.0",
+      "argv": ["cargo", "check", "-p", "itasha-report-aggregate", "--features", "tor", "--locked", "--offline"],
+      "success_exit_codes": [0]
+    },
+    {
       "id": "security.cargo-vet",
       "tool": "cargo-vet",
       "version": "0.10.0",
@@ -202,9 +242,10 @@ Landing requires all of the following evidence:
 2. `cargo clippy --all-targets --all-features --locked --offline -- -D warnings`;
 3. `cargo test --all --locked --offline` plus the all-feature and aggregate
    Tor-on/Tor-off variants;
-4. `cargo audit --deny warnings` — must pass with no `spin` warning and no new
-   ignore;
-5. exact Rust 1.86.0 checks for core and default aggregate;
+4. `cargo audit --deny warnings` against a freshly fetched database — must pass
+   with no `spin` warning, no RUSTSEC-2026-0173 warning, and no new ignore;
+5. exact Rust 1.86.0 checks for core/default aggregate and exact Rust 1.90.0
+   checks for the Tor transport/aggregate Tor graph;
 6. `cargo vet --locked` with cargo-vet 0.10.0 and no unvetted changed package;
 7. exact macOS/Android target-graph assertions plus the hosted macOS compile
    check; and
@@ -234,6 +275,9 @@ Captured results for this branch:
   pending CI and Android native compile/runtime is outside this bounded batch;
 - locked metadata and dependency-tree resolution: PASS; the all-feature
   workspace graph contains one `spin` package row, at 0.9.9;
-- cargo-audit 0.22.2 with 1,225 cached RustSec advisories and 601 locked
-  dependencies: PASS with `--deny warnings --no-fetch`; no new ignore was
-  added.
+- cargo-audit 0.22.2 with the earlier cached 1,225-advisory database and 601
+  locked dependencies reported PASS with `--deny warnings --no-fetch`, and no
+  ignore was added. That result is no longer credited as release authority:
+  the official current RustSec database contains RUSTSEC-2026-0173 for locked
+  `proc-macro-error2` 2.0.1. A fresh audit must remain RED until that dependency
+  is removed rather than suppressed.

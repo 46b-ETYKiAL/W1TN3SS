@@ -183,8 +183,9 @@ the separate `itasha-report-transport-tor` crate: `TorOnionTransport` is an
 (pure-Rust Tor) v3 onion, so the server never learns the client IP. It lives in
 its own crate so the Arti dependency tree never touches the base crate.
 **MSRV note:** the base core and default aggregate crates require rustc **1.86**.
-This Tor transport requires rustc **1.89** (Arti), and crash capture requires
-rustc **1.88**; each higher-floor crate declares its own `rust-version`.
+This Tor transport requires rustc **1.90** because the selected Arti graph
+includes `typed-index-collections` 3.5.0 at that floor; crash capture requires
+rustc **1.88**. Each higher-floor crate declares its own `rust-version`.
 
 ```rust
 use itasha_report_transport_tor::{TorOnionTransport, TorTransportConfig};

@@ -90,10 +90,12 @@ jobs:
         # own dependency graph to the Cargo.lock shipped in that crate release.
         # Provenance: https://github.com/mozilla/cargo-vet/releases/tag/v0.10.0
         run: cargo install cargo-vet --locked --version 0.10.0
-      - name: cargo-vet (human-audited supply chain)
+      - name: cargo-vet (audit + inherited-exemption ledger)
         # supply-chain/config.toml is committed, so vet always runs in --locked
         # gating mode. The bootstrap (init) branch is a hard error, not a silent
-        # warn-and-pass: an unvetted dependency must fail the gate.
+        # warn-and-pass: any dependency lacking a valid audit, trusted import,
+        # or explicit inherited exemption must fail. The 588 inherited
+        # exemptions are tracked debt and are not described as source audits.
         run: |
           if [ ! -f supply-chain/config.toml ]; then
             echo "::error::supply-chain/config.toml is missing — the cargo-vet audit set is required"
