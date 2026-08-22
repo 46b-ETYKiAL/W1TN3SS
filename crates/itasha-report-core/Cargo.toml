@@ -25,7 +25,7 @@ rust-version.workspace = true
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.150"
 ureq = "=3.2.1"
-webbrowser = "=1.1.0"
+webbrowser = "=1.2.2"
 directories = "=6.0.0"
 # Default features only: X25519 recipients/identities are built in and pure
 # safe-Rust (no `ssh`/`rsa`/`cli-common` feature pulled — keeps the surface
