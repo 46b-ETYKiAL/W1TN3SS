@@ -47,7 +47,7 @@ default-OFF and separately consented; opting into one never opts into the other.
 
 ```toml
 [dependencies]
-itasha-report-core = { git = "https://github.com/46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS", tag = "itasha-report-core-v0.2.0" }
+itasha-report-core = { git = "https://github.com/46b-ETYKiAL/W1TN3SS", tag = "itasha-report-core-v0.2.0" }
 ```
 
 Apache-2.0. The self-hosted server is private (`Itasha.Corp_S4F3-W1TN3SS-S3RV3R`).

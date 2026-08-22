@@ -24,7 +24,7 @@ pub const GITHUB_URL_LENGTH_THRESHOLD: usize = 2000;
 /// Fields for a prefilled GitHub Issue-Form deep link.
 #[derive(Debug, Clone, Default)]
 pub struct IssueFormRequest {
-    /// `owner/repo` slug, e.g. `46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS`.
+    /// `owner/repo` slug, e.g. `46b-ETYKiAL/W1TN3SS`.
     pub repo: String,
     /// Issue title (host-provided; may be localized).
     pub title: String,

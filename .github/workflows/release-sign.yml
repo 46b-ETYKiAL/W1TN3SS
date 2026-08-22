@@ -109,7 +109,7 @@ jobs:
       # the auditable build fails we must fail the gate rather than silently ship
       # a binary WITHOUT the embedded dependency manifest (the whole point).
       - name: cargo-auditable build (embed dep tree)
-        run: cargo auditable build --release --workspace
+        run: cargo auditable build --release --workspace --locked
 
   # ---------------------------------------------------------------------------
   # Build + sign the release artifacts. Tag-gated (only on `v*`).
@@ -138,8 +138,11 @@ jobs:
         with:
           toolchain: 1.98.0
 
-      - name: Build release binaries (locked)
-        run: cargo build --release --workspace --locked
+      - name: Install cargo-auditable for the isolated release job
+        run: cargo install cargo-auditable --locked --version 0.7.5
+
+      - name: Build auditable release binaries (locked)
+        run: cargo auditable build --release --workspace --locked
 
       - name: Install cosign
         uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.7.0
@@ -162,6 +165,27 @@ jobs:
           # dump_syms symbol bundles, if a prior job produced them.
           find . -name "*.sym" -path "*symbols*" -exec cp {} dist/ \; || true
           ls -la dist/
+
+      - name: Verify every staged executable carries auditable metadata
+        run: |
+          set -eu
+          auditable_bins=0
+          for f in dist/*; do
+            [ -f "$f" ] || continue
+            if file "$f" | grep -q 'ELF'; then
+              auditable_bins=$((auditable_bins + 1))
+              readelf -SW "$f" > auditable-sections.txt
+              if ! grep -Fq '.dep-v0' auditable-sections.txt; then
+                echo "::error::$f is missing cargo-auditable .dep-v0 metadata"
+                exit 1
+              fi
+            fi
+          done
+          rm -f auditable-sections.txt
+          if [ "$auditable_bins" -eq 0 ]; then
+            echo '::error::no staged ELF release executable was available for auditable verification'
+            exit 1
+          fi
 
       # Compute the SHA-256 digests SLSA provenance binds to the builder + source.
       - name: Compute digests

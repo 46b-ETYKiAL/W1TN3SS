@@ -139,9 +139,9 @@ checkouts.
 Locked target resolution was exercised locally for the changed platform
 surfaces:
 
-- macOS aarch64: 245 unique package rows, exactly `objc2-app-kit` 0.3.2 and
+- macOS aarch64: 275 unique package rows, exactly `objc2-app-kit` 0.3.2 and
   no Android `jni` row;
-- Android aarch64: 250 unique package rows, exactly `jni`/`jni-macros` 0.22.4,
+- Android aarch64: 279 unique package rows, exactly `jni`/`jni-macros` 0.22.4,
   `simd_cesu8` 1.2.0, and `simdutf8` 0.1.5, with no AppKit row.
 
 The CI workflow repeats those non-vacuous graph assertions and adds a real
@@ -195,14 +195,14 @@ skip-as-pass fallback):
       "id": "static.msrv-core",
       "tool": "cargo",
       "version": "1.86.0",
-      "argv": ["cargo", "check", "-p", "itasha-report-core", "--locked", "--offline"],
+      "argv": ["cargo", "+1.86.0", "check", "-p", "itasha-report-core", "--locked", "--offline"],
       "success_exit_codes": [0]
     },
     {
       "id": "static.msrv-aggregate-default",
       "tool": "cargo",
       "version": "1.86.0",
-      "argv": ["cargo", "check", "-p", "itasha-report-aggregate", "--no-default-features", "--locked", "--offline"],
+      "argv": ["cargo", "+1.86.0", "check", "-p", "itasha-report-aggregate", "--no-default-features", "--locked", "--offline"],
       "success_exit_codes": [0]
     },
     {
@@ -240,14 +240,14 @@ skip-as-pass fallback):
       "id": "static.msrv-tor",
       "tool": "cargo",
       "version": "1.90.0",
-      "argv": ["cargo", "check", "-p", "itasha-report-transport-tor", "--locked", "--offline"],
+      "argv": ["cargo", "+1.90.0", "check", "-p", "itasha-report-transport-tor", "--locked", "--offline"],
       "success_exit_codes": [0]
     },
     {
       "id": "static.msrv-aggregate-tor",
       "tool": "cargo",
       "version": "1.90.0",
-      "argv": ["cargo", "check", "-p", "itasha-report-aggregate", "--features", "tor", "--locked", "--offline"],
+      "argv": ["cargo", "+1.90.0", "check", "-p", "itasha-report-aggregate", "--features", "tor", "--locked", "--offline"],
       "success_exit_codes": [0]
     },
     {
@@ -291,17 +291,14 @@ Captured results for this branch:
 
 - format: PASS;
 - clippy: PASS;
-- full locked workspace tests: PASS (304 passed, 2 intentionally ignored,
-  0 failed); all-feature workspace tests also PASS (305 passed, the same 2
+- full locked workspace tests: PASS (305 passed, 2 intentionally ignored,
+  0 failed); all-feature workspace tests also PASS (306 passed, the same 2
   intentional ignores, 0 failed);
 - aggregate feature split: PASS (38 no-default-feature tests and 39 Tor-feature
   tests); the no-default graph contains no `spin`, while the Tor-enabled graph
   contains exactly `spin` 0.9.9 through `lazy_static/spin_no_std`;
 - exact Rust 1.86.0 MSRV checks: PASS for core and default aggregate; exact
   Rust 1.85.0 fails on the selected Rust-1.86 ICU/idna packages as expected;
-- cargo-vet 0.10.0 `--locked`: PASS (6 full audits, 3 delta audits, 588
-  inherited exemptions); no new exemption, obsolete `jni` 0.21.1 exemption
-  removed;
 - target graphs: PASS (275 unique macOS rows, 279 unique Android rows, exact
   platform packages and no cross-platform leakage); hosted macOS compile is
   pending CI and Android native compile/runtime is outside this bounded batch;
@@ -329,3 +326,14 @@ Captured results for this branch:
   graph resolutions. `rust-toolchain.toml`, CI, and release jobs use that exact
   compiler rather than the moving `stable` channel; the declared 1.86/1.90
   MSRV lanes remain separate and unchanged.
+- the hosted MSRV mirror now selects `cargo +1.86.0` and `cargo +1.90.0`
+  explicitly and asserts each compiler's release plus commit hash before
+  checking. The repository's 1.98 toolchain file therefore cannot turn an MSRV
+  job into a false green.
+- the isolated tag build installs cargo-auditable 0.7.5, performs the locked
+  release build through that wrapper, and fails closed unless every staged ELF
+  executable contains the `.dep-v0` section. The separately passing
+  supply-chain job is not treated as proof about another job's binaries.
+- package metadata, integration instructions, issue/security links, and the
+  issue-form example use the canonical `46b-ETYKiAL/W1TN3SS` repository
+  identity rather than its historical redirect.

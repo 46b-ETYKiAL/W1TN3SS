@@ -86,11 +86,18 @@ jobs:
         with:
           toolchain: 1.86.0
 
+      - name: Assert exact MSRV compiler identity
+        run: |
+          set -euo pipefail
+          rustc +1.86.0 --version --verbose | tee rustc-msrv-1.86.txt
+          grep -Fxq 'release: 1.86.0' rustc-msrv-1.86.txt
+          grep -Fxq 'commit-hash: 05f9846f893b09a1be1fc8560e33fc3c815cfecb' rustc-msrv-1.86.txt
+
       - name: Check core at the declared MSRV
-        run: cargo check -p itasha-report-core --locked
+        run: cargo +1.86.0 check -p itasha-report-core --locked
 
       - name: Check aggregate default graph at the declared MSRV
-        run: cargo check -p itasha-report-aggregate --no-default-features --locked
+        run: cargo +1.86.0 check -p itasha-report-aggregate --no-default-features --locked
 
   # ---------------------------------------------------------------------------
   # tor-msrv: prove the selected optional Tor graph's effective floor. Arti
@@ -109,11 +116,18 @@ jobs:
         with:
           toolchain: 1.90.0
 
+      - name: Assert exact Tor MSRV compiler identity
+        run: |
+          set -euo pipefail
+          rustc +1.90.0 --version --verbose | tee rustc-msrv-1.90.txt
+          grep -Fxq 'release: 1.90.0' rustc-msrv-1.90.txt
+          grep -Fxq 'commit-hash: 1159e78c4747b02ef996e55082b704c09b970588' rustc-msrv-1.90.txt
+
       - name: Check Tor transport at the effective MSRV
-        run: cargo check -p itasha-report-transport-tor --locked
+        run: cargo +1.90.0 check -p itasha-report-transport-tor --locked
 
       - name: Check aggregate Tor graph at the effective MSRV
-        run: cargo check -p itasha-report-aggregate --features tor --locked
+        run: cargo +1.90.0 check -p itasha-report-aggregate --features tor --locked
 
   # ---------------------------------------------------------------------------
   # platform-dependency-graphs: webbrowser 1.2.2 changes its macOS and Android
@@ -136,6 +150,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo tree -p itasha-report-core --target aarch64-apple-darwin --locked --prefix none --format '{p}' | sort -u > macos-deps.txt
+          macos_rows="$(wc -l < macos-deps.txt)"
+          test "$macos_rows" -eq 275 || {
+            echo "::error::macOS dependency graph drifted: expected 275 unique rows, got $macos_rows"
+            exit 1
+          }
           grep -Fxq 'objc2-app-kit v0.3.2' macos-deps.txt
           if grep -Eq '^jni v' macos-deps.txt; then
             echo '::error::Android JNI dependency leaked into the macOS graph'
@@ -146,6 +165,11 @@ jobs:
         run: |
           set -euo pipefail
           cargo tree -p itasha-report-core --target aarch64-linux-android --locked --prefix none --format '{p}' | sort -u > android-deps.txt
+          android_rows="$(wc -l < android-deps.txt)"
+          test "$android_rows" -eq 279 || {
+            echo "::error::Android dependency graph drifted: expected 279 unique rows, got $android_rows"
+            exit 1
+          }
           grep -Fxq 'jni v0.22.4' android-deps.txt
           grep -Fxq 'jni-macros v0.22.4 (proc-macro)' android-deps.txt
           grep -Fxq 'simd_cesu8 v1.2.0' android-deps.txt
@@ -258,5 +282,5 @@ jobs:
           install -m 0755 gitleaks /usr/local/bin/gitleaks
           gitleaks version
 
-      - name: gitleaks detect (full repo + history)
-        run: gitleaks detect --source . --redact --verbose --exit-code 1
+      - name: gitleaks git (full repo + history)
+        run: gitleaks git . --redact --verbose --exit-code 1

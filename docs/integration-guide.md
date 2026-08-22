@@ -24,7 +24,7 @@ dependency-pinning rule). Never track a branch.
 
 ```toml
 [dependencies]
-itasha-report-core = { git = "https://github.com/46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS", tag = "itasha-report-core-v0.2.0" }
+itasha-report-core = { git = "https://github.com/46b-ETYKiAL/W1TN3SS", tag = "itasha-report-core-v0.2.0" }
 ```
 
 Add a `cargo-vet` entry for this first-party git dependency. An SDK change cannot
