@@ -18,10 +18,28 @@ class LocalGateManifestTests(unittest.TestCase):
     def setUp(self) -> None:
         self.manifest = local_gate_manifest.load_manifest(ROOT / "ci" / "local-gates.json")
 
-    def test_canonical_manifest_is_valid_and_covers_every_category(self) -> None:
+    def gate(self, gate_id: str) -> dict[str, object]:
+        return next(gate for gate in self.manifest["gates"] if gate["id"] == gate_id)
+
+    def test_canonical_manifest_is_valid_and_covers_every_control_family(self) -> None:
         by_id = local_gate_manifest.validate_manifest(self.manifest)
         categories = {gate["category"] for gate in by_id.values()}
+        categories.update(item for gate in by_id.values() for item in gate.get("observes", []))
         self.assertEqual(local_gate_manifest.CATEGORIES, categories)
+
+    def test_repository_and_slsa_source_use_canonical_identity(self) -> None:
+        self.assertEqual("46b-ETYKiAL/W1TN3SS", self.manifest["repository"]["slug"])
+        self.assertEqual("github.com/46b-ETYKiAL/W1TN3SS", self.gate("provenance.verify-slsa")["source_uri"])
+
+        invalid = copy.deepcopy(self.manifest)
+        invalid["repository"]["slug"] = "46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS"
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "repository.slug"):
+            local_gate_manifest.validate_manifest(invalid)
+
+        invalid = copy.deepcopy(self.manifest)
+        next(gate for gate in invalid["gates"] if gate["id"] == "provenance.verify-slsa")["source_uri"] = "github.com/old/redirect"
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "source_uri"):
+            local_gate_manifest.validate_manifest(invalid)
 
     def test_string_command_is_rejected_in_favour_of_argv_tokens(self) -> None:
         invalid = copy.deepcopy(self.manifest)
@@ -29,31 +47,118 @@ class LocalGateManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(local_gate_manifest.ManifestError, "token array"):
             local_gate_manifest.validate_manifest(invalid)
 
+    def test_unresolved_mapped_placeholder_is_rejected(self) -> None:
+        invalid = copy.deepcopy(self.manifest)
+        invalid["gates"][0]["argv"].append("${SUBJECT}")
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "unresolved placeholder"):
+            local_gate_manifest.validate_manifest(invalid)
+
+    def test_pseudo_or_ranged_tool_pin_is_rejected(self) -> None:
+        for pseudo in ("tool-pin-required", "repository-rust-toolchain", ">=3.11", "latest", "1.latest"):
+            with self.subTest(pseudo=pseudo):
+                invalid = copy.deepcopy(self.manifest)
+                invalid["tool_pins"]["python"] = pseudo
+                with self.assertRaisesRegex(local_gate_manifest.ManifestError, "exact version"):
+                    local_gate_manifest.validate_manifest(invalid)
+
+    def test_mapped_gate_requires_exact_central_pin_and_success_predicate(self) -> None:
+        invalid = copy.deepcopy(self.manifest)
+        invalid["tool_pins"].pop("python")
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "exact central pin"):
+            local_gate_manifest.validate_manifest(invalid)
+
+        invalid = copy.deepcopy(self.manifest)
+        invalid["gates"][0].pop("success")
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "success predicate"):
+            local_gate_manifest.validate_manifest(invalid)
+
+    def test_blocked_gate_requires_typed_blockers_and_no_argv(self) -> None:
+        invalid = copy.deepcopy(self.manifest)
+        gate = next(gate for gate in invalid["gates"] if gate["id"] == "coverage.local-coverage")
+        gate.pop("blocked_on")
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "typed blocked_on"):
+            local_gate_manifest.validate_manifest(invalid)
+
+        invalid = copy.deepcopy(self.manifest)
+        gate = next(gate for gate in invalid["gates"] if gate["id"] == "coverage.local-coverage")
+        gate["argv"] = ["cargo", "llvm-cov", "${UNRESOLVED}"]
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "must not pretend unresolved argv"):
+            local_gate_manifest.validate_manifest(invalid)
+
+    def test_workspace_tests_execute_once_and_observe_unit_and_integration(self) -> None:
+        cargo_test_gates = [
+            gate
+            for gate in self.manifest["gates"]
+            if gate.get("local_state") == "mapped" and gate.get("argv", [])[:2] == ["cargo", "test"]
+        ]
+        self.assertEqual(1, len(cargo_test_gates))
+        self.assertEqual("unit", cargo_test_gates[0]["category"])
+        self.assertEqual(["integration"], cargo_test_gates[0]["observes"])
+        self.assertNotIn("--lib", cargo_test_gates[0]["argv"])
+        self.assertNotIn("--tests", cargo_test_gates[0]["argv"])
+
+    def test_duplicate_mapped_execution_is_rejected(self) -> None:
+        invalid = copy.deepcopy(self.manifest)
+        test_gate = next(gate for gate in invalid["gates"] if gate["id"] == "unit.workspace-tests")
+        lint_gate = next(gate for gate in invalid["gates"] if gate["id"] == "lint.clippy")
+        lint_gate["argv"] = list(test_gate["argv"])
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "duplicates mapped execution"):
+            local_gate_manifest.validate_manifest(invalid)
+
+    def test_exact_tag_and_clean_tree_are_distinct_truthful_predicates(self) -> None:
+        exact_tag = self.gate("release.exact-tag")
+        clean_tree = self.gate("release.clean-source-tree")
+        self.assertEqual(["git", "describe", "--exact-match", "--tags", "HEAD"], exact_tag["argv"])
+        self.assertEqual(["git", "status", "--porcelain=v1", "--untracked-files=all"], clean_tree["argv"])
+        self.assertEqual("empty", clean_tree["success"]["stdout"])
+
+    def test_absent_advanced_control_families_are_explicitly_blocked(self) -> None:
+        required_blocked = {"coverage", "fuzz", "race", "mutation", "reproducibility", "signing"}
+        states_by_category: dict[str, set[str]] = {}
+        for gate in self.manifest["gates"]:
+            states_by_category.setdefault(gate["category"], set()).add(gate["local_state"])
+        for category in required_blocked:
+            with self.subTest(category=category):
+                self.assertIn("blocked", states_by_category.get(category, set()))
+
+    def test_gitleaks_uses_current_git_subcommand(self) -> None:
+        argv = self.gate("security.gitleaks")["argv"]
+        self.assertEqual("git", argv[1])
+        self.assertNotIn("detect", argv)
+        self.assertNotIn("--source", argv)
+
+    def test_osv_scanner_uses_v2_scan_subcommand(self) -> None:
+        argv = self.gate("security.osv-sbom")["argv"]
+        self.assertEqual(["osv-scanner", "scan"], argv[:2])
+        self.assertIn("--sbom", argv)
+
     def test_missing_release_category_is_rejected(self) -> None:
         invalid = copy.deepcopy(self.manifest)
         invalid["profiles"]["release"] = [
             gate_id
             for gate_id in invalid["profiles"]["release"]
-            if not gate_id.startswith("provenance.")
+            if not gate_id.startswith("signing.")
         ]
-        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "release profile omits categories: provenance"):
+        with self.assertRaisesRegex(local_gate_manifest.ManifestError, "release profile omits categories: signing"):
             local_gate_manifest.validate_manifest(invalid)
 
     def test_gate_tool_version_must_match_the_central_pin(self) -> None:
         invalid = copy.deepcopy(self.manifest)
         gate = next(gate for gate in invalid["gates"] if gate["id"] == "security.gitleaks")
-        gate["version"] = "latest"
+        gate["version"] = "8.29.1"
         with self.assertRaisesRegex(local_gate_manifest.ManifestError, "version must match tool_pins"):
             local_gate_manifest.validate_manifest(invalid)
 
-    def test_blocked_provider_fails_release_status_without_executing(self) -> None:
+    def test_blocked_controls_keep_release_status_red_without_executing(self) -> None:
         by_id = local_gate_manifest.validate_manifest(self.manifest)
         report, return_code = local_gate_manifest.profile_report(self.manifest, by_id, "release", probe=False)
         self.assertEqual(2, return_code)
         self.assertFalse(report["executed"])
-        self.assertGreaterEqual(report["blocking_count"], 1)
+        self.assertGreaterEqual(report["blocking_count"], 10)
         outcomes = {item["id"]: item["outcome"] for item in report["results"]}
-        self.assertEqual("blocked", outcomes["provenance.generate-slsa-v1"])
+        self.assertEqual("blocked", outcomes["coverage.local-coverage"])
+        self.assertEqual("blocked", outcomes["provenance.verify-slsa"])
+        self.assertEqual("blocked", outcomes["signing.minisign"])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "repository": {
-    "slug": "46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS",
+    "slug": "46b-ETYKiAL/W1TN3SS",
     "visibility": "public",
     "default_branch": "main",
     "local_authority": "route-arbiter",
@@ -12,12 +12,15 @@
     ]
   },
   "tool_pins": {
+    "cargo": "1.95.0",
     "cargo-audit": "0.22.2",
     "cargo-auditable": "0.7.0",
     "cargo-vet": "0.10.1",
+    "git": "2.51.0.windows.2",
     "gitleaks": "8.30.1",
     "grype": "0.114.0",
     "osv-scanner": "2.3.8",
+    "python": "3.12.13",
     "syft": "1.45.1"
   },
   "profiles": {
@@ -30,10 +33,11 @@
       "format.rustfmt",
       "lint.clippy",
       "static.cargo-check",
-      "unit.cargo-test-lib",
-      "integration.cargo-test-targets",
-      "integration.workspace-regression",
-      "integration.coverage",
+      "unit.workspace-tests",
+      "coverage.local-coverage",
+      "fuzz.local-fuzz",
+      "race.local-race",
+      "mutation.local-mutation",
       "security.gitleaks",
       "security.cargo-audit",
       "security.cargo-vet"
@@ -44,10 +48,11 @@
       "format.rustfmt",
       "lint.clippy",
       "static.cargo-check",
-      "unit.cargo-test-lib",
-      "integration.cargo-test-targets",
-      "integration.workspace-regression",
-      "integration.coverage",
+      "unit.workspace-tests",
+      "coverage.local-coverage",
+      "fuzz.local-fuzz",
+      "race.local-race",
+      "mutation.local-mutation",
       "security.gitleaks",
       "security.cargo-audit",
       "security.cargo-vet",
@@ -55,10 +60,13 @@
       "security.grype-sbom",
       "security.osv-sbom",
       "release.auditable-build",
-      "release.clean-tagged-source",
+      "release.exact-tag",
+      "release.clean-source-tree",
+      "reproducibility.local-rebuild",
       "provenance.generate-slsa-v1",
-      "provenance.minisign",
-      "provenance.verify-slsa"
+      "provenance.verify-slsa",
+      "signing.minisign",
+      "signing.cosign-keyless"
     ]
   },
   "gates": [
@@ -68,8 +76,9 @@
       "requirement": "always",
       "local_state": "mapped",
       "tool": "python",
-      "version": ">=3.11",
+      "version": "3.12.13",
       "argv": ["python", "tools/local_gate_manifest.py", "--check", "ci/local-gates.json"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": []
     },
@@ -79,8 +88,11 @@
       "requirement": "always",
       "local_state": "blocked",
       "provider": "repository.rust-toolchain-file",
+      "blocked_on": [
+        {"kind": "toolchain_pin", "subject": "rust-toolchain.toml"}
+      ],
       "availability_policy": "block",
-      "block_reason": "The repository declares a moving stable toolchain in hosted workflows and has no rust-toolchain.toml pin. Select and commit a tested exact toolchain before treating local or release results as reproducible.",
+      "block_reason": "The repository declares moving stable toolchains in hosted workflows and has no rust-toolchain.toml pin. The observed Cargo 1.95.0 commands remain diagnostic until the exact tested toolchain is committed.",
       "hosted_equivalent": [".github/workflows/ci.yml: quality and coverage toolchain setup"]
     },
     {
@@ -89,8 +101,9 @@
       "requirement": "always",
       "local_state": "mapped",
       "tool": "cargo",
-      "version": "repository-rust-toolchain",
+      "version": "1.95.0",
       "argv": ["cargo", "fmt", "--all", "--", "--check"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/ci.yml: cargo fmt"]
     },
@@ -100,8 +113,9 @@
       "requirement": "always",
       "local_state": "mapped",
       "tool": "cargo",
-      "version": "repository-rust-toolchain",
+      "version": "1.95.0",
       "argv": ["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/ci.yml: cargo clippy"]
     },
@@ -111,55 +125,82 @@
       "requirement": "always",
       "local_state": "mapped",
       "tool": "cargo",
-      "version": "repository-rust-toolchain",
+      "version": "1.95.0",
       "argv": ["cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": []
     },
     {
-      "id": "unit.cargo-test-lib",
+      "id": "unit.workspace-tests",
       "category": "unit",
+      "observes": ["integration"],
       "requirement": "always",
       "local_state": "mapped",
       "tool": "cargo",
-      "version": "repository-rust-toolchain",
-      "argv": ["cargo", "test", "--workspace", "--lib", "--locked"],
+      "version": "1.95.0",
+      "argv": ["cargo", "test", "--workspace", "--all-features", "--locked"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/ci.yml: cargo test"]
     },
     {
-      "id": "integration.cargo-test-targets",
-      "category": "integration",
+      "id": "coverage.local-coverage",
+      "category": "coverage",
       "requirement": "always",
-      "local_state": "mapped",
-      "tool": "cargo",
-      "version": "repository-rust-toolchain",
-      "argv": ["cargo", "test", "--workspace", "--tests", "--locked"],
+      "local_state": "blocked",
+      "provider": "route-arbiter.nonredundant-rust-coverage",
+      "blocked_on": [
+        {"kind": "tool_pin", "subject": "cargo-llvm-cov"},
+        {"kind": "tool_pin", "subject": "cargo-nextest"},
+        {"kind": "execution_policy", "subject": "coverage-without-replaying-workspace-tests"}
+      ],
       "availability_policy": "block",
-      "hosted_equivalent": [".github/workflows/ci.yml: cargo test"]
-    },
-    {
-      "id": "integration.workspace-regression",
-      "category": "integration",
-      "requirement": "always",
-      "local_state": "mapped",
-      "tool": "cargo",
-      "version": "repository-rust-toolchain",
-      "argv": ["cargo", "test", "--all", "--locked"],
-      "availability_policy": "block",
-      "hosted_equivalent": [".github/workflows/ci.yml: cargo test"]
-    },
-    {
-      "id": "integration.coverage",
-      "category": "integration",
-      "requirement": "always",
-      "local_state": "mapped",
-      "tool": "cargo-llvm-cov",
-      "version": "tool-pin-required",
-      "argv": ["cargo", "llvm-cov", "nextest", "--all-features", "--workspace", "--locked", "--ignore-filename-regex", "(crash-capture[\\/]src[\\/](client|bin[\\/]monitor)\\.rs|transport-tor[\\/]src[\\/]arti_connector\\.rs)", "--fail-under-lines", "95"],
-      "availability_probes": ["cargo", "cargo-llvm-cov", "cargo-nextest"],
-      "availability_policy": "block",
+      "block_reason": "No exact cargo-llvm-cov/cargo-nextest pins or non-replaying local coverage observation contract exist. The hosted coverage job reruns the suite and is corroboration only.",
       "hosted_equivalent": [".github/workflows/ci.yml: cargo llvm-cov"]
+    },
+    {
+      "id": "fuzz.local-fuzz",
+      "category": "fuzz",
+      "requirement": "always",
+      "local_state": "blocked",
+      "provider": "route-arbiter.rust-fuzz",
+      "blocked_on": [
+        {"kind": "tool_pin", "subject": "cargo-fuzz"},
+        {"kind": "target", "subject": "repository fuzz targets and seed corpus"},
+        {"kind": "configuration", "subject": "deterministic smoke and replay budgets"}
+      ],
+      "availability_policy": "block",
+      "block_reason": "The SDK has no cargo-fuzz target/corpus contract, exact fuzzer pin, deterministic smoke budget, or replay gate.",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "race.local-race",
+      "category": "race",
+      "requirement": "always",
+      "local_state": "blocked",
+      "provider": "route-arbiter.rust-race-sanitizer",
+      "blocked_on": [
+        {"kind": "toolchain_pin", "subject": "Rust sanitizer toolchain"},
+        {"kind": "target", "subject": "concurrency and transport race harness"}
+      ],
+      "availability_policy": "block",
+      "block_reason": "No exact sanitizer-capable Rust toolchain and no scoped race harness are committed for the SDK's concurrent paths.",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "mutation.local-mutation",
+      "category": "mutation",
+      "requirement": "always",
+      "local_state": "blocked",
+      "provider": "route-arbiter.rust-mutation",
+      "blocked_on": [
+        {"kind": "tool_pin", "subject": "cargo-mutants"},
+        {"kind": "configuration", "subject": "mutation scope, timeout, and surviving-mutant policy"}
+      ],
+      "availability_policy": "block",
+      "block_reason": "No exact mutation tool pin or repository mutation policy exists, so an absent mutation family cannot appear green.",
+      "hosted_equivalent": []
     },
     {
       "id": "security.gitleaks",
@@ -168,9 +209,10 @@
       "local_state": "mapped",
       "tool": "gitleaks",
       "version": "8.30.1",
-      "argv": ["gitleaks", "detect", "--source", ".", "--redact", "--verbose", "--exit-code", "1"],
+      "argv": ["gitleaks", "git", "--redact", "--verbose", "--exit-code", "1", "."],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
-      "hosted_equivalent": [".github/workflows/ci.yml: gitleaks detect"]
+      "hosted_equivalent": [".github/workflows/ci.yml: deprecated gitleaks detect (hosted drift)"]
     },
     {
       "id": "security.cargo-audit",
@@ -181,6 +223,7 @@
       "version": "0.22.2",
       "argv": ["cargo", "audit", "--deny", "warnings"],
       "availability_probes": ["cargo", "cargo-audit"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/release-sign.yml: cargo-audit"]
     },
@@ -193,6 +236,7 @@
       "version": "0.10.1",
       "argv": ["cargo", "vet", "--locked"],
       "availability_probes": ["cargo", "cargo-vet"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/release-sign.yml: cargo-vet"]
     },
@@ -204,6 +248,7 @@
       "tool": "syft",
       "version": "1.45.1",
       "argv": ["syft", ".", "-o", "cyclonedx-json=target/w1tn3ss.cdx.json", "-q"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": []
     },
@@ -215,6 +260,7 @@
       "tool": "grype",
       "version": "0.114.0",
       "argv": ["grype", "sbom:target/w1tn3ss.cdx.json", "--fail-on", "high", "-o", "json", "-q"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": []
     },
@@ -225,7 +271,8 @@
       "local_state": "mapped",
       "tool": "osv-scanner",
       "version": "2.3.8",
-      "argv": ["osv-scanner", "--format", "json", "--sbom", "target/w1tn3ss.cdx.json"],
+      "argv": ["osv-scanner", "scan", "--format", "json", "--sbom", "target/w1tn3ss.cdx.json"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": []
     },
@@ -238,19 +285,48 @@
       "version": "0.7.0",
       "argv": ["cargo", "auditable", "build", "--release", "--workspace", "--locked"],
       "availability_probes": ["cargo", "cargo-auditable"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/release-sign.yml: cargo-auditable build"]
     },
     {
-      "id": "release.clean-tagged-source",
+      "id": "release.exact-tag",
       "category": "release",
       "requirement": "release",
       "local_state": "mapped",
       "tool": "git",
-      "version": ">=2.40",
+      "version": "2.51.0.windows.2",
       "argv": ["git", "describe", "--exact-match", "--tags", "HEAD"],
+      "success": {"exit_codes": [0]},
       "availability_policy": "block",
       "hosted_equivalent": [".github/workflows/release-sign.yml: v* tag trigger"]
+    },
+    {
+      "id": "release.clean-source-tree",
+      "category": "release",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "git",
+      "version": "2.51.0.windows.2",
+      "argv": ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+      "success": {"exit_codes": [0], "stdout": "empty"},
+      "availability_policy": "block",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "reproducibility.local-rebuild",
+      "category": "reproducibility",
+      "requirement": "release",
+      "local_state": "blocked",
+      "provider": "route-arbiter.hermetic-rust-rebuild",
+      "blocked_on": [
+        {"kind": "toolchain_pin", "subject": "rust-toolchain.toml"},
+        {"kind": "provider", "subject": "isolated double-build digest comparator"},
+        {"kind": "configuration", "subject": "reproducible release environment"}
+      ],
+      "availability_policy": "block",
+      "block_reason": "No pinned hermetic double-build and digest-comparison contract exists; release reproducibility is therefore explicitly RED.",
+      "hosted_equivalent": []
     },
     {
       "id": "provenance.generate-slsa-v1",
@@ -258,32 +334,60 @@
       "requirement": "release",
       "local_state": "blocked",
       "provider": "route-arbiter.slsa-provenance-v1",
+      "blocked_on": [
+        {"kind": "provider", "subject": "app-native SLSA v1 provenance generator"},
+        {"kind": "input", "subject": "typed artifact subjects"}
+      ],
       "availability_policy": "block",
-      "block_reason": "No app-native local provider currently generates and signs SLSA v1 provenance for this satellite repository. The hosted SLSA workflow is useful corroboration but is not local authority.",
+      "block_reason": "No app-native local provider generates and signs SLSA v1 provenance or supplies typed artifact subjects for this repository. Hosted SLSA remains corroboration only.",
       "hosted_equivalent": [".github/workflows/release-sign.yml: provenance"]
-    },
-    {
-      "id": "provenance.minisign",
-      "category": "provenance",
-      "requirement": "release",
-      "local_state": "blocked",
-      "tool": "minisign",
-      "version": "tool-pin-required",
-      "argv": ["minisign", "-S", "-s", "${MINISIGN_SECRET_KEY_FILE}", "-m", "${ARTIFACT}", "-x", "${ARTIFACT}.minisig"],
-      "availability_policy": "block",
-      "block_reason": "The release workflow currently treats a missing minisign key as success, and no local secret-provider contract or exact minisign tool pin is defined.",
-      "hosted_equivalent": [".github/workflows/release-sign.yml: minisign sign"]
     },
     {
       "id": "provenance.verify-slsa",
       "category": "provenance",
       "requirement": "release",
-      "local_state": "mapped",
-      "tool": "slsa-verifier",
-      "version": "tool-pin-required",
-      "argv": ["slsa-verifier", "verify-artifact", "${ARTIFACT}", "--provenance-path", "${PROVENANCE}", "--source-uri", "github.com/46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS", "--source-tag", "${TAG}"],
+      "local_state": "blocked",
+      "provider": "route-arbiter.slsa-verification",
+      "source_uri": "github.com/46b-ETYKiAL/W1TN3SS",
+      "blocked_on": [
+        {"kind": "tool_pin", "subject": "slsa-verifier"},
+        {"kind": "input", "subject": "artifact path"},
+        {"kind": "input", "subject": "provenance path"},
+        {"kind": "input", "subject": "source tag"}
+      ],
       "availability_policy": "block",
-      "hosted_equivalent": [".github/workflows/release-sign.yml: verify"]
+      "block_reason": "No exact slsa-verifier pin or typed artifact, provenance, and tag inputs are supplied. The canonical source URI is recorded but verification cannot be mapped yet.",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: no local slsa-verifier equivalent"]
+    },
+    {
+      "id": "signing.minisign",
+      "category": "signing",
+      "requirement": "release",
+      "local_state": "blocked",
+      "provider": "route-arbiter.minisign",
+      "blocked_on": [
+        {"kind": "tool_pin", "subject": "minisign"},
+        {"kind": "secret_provider", "subject": "minisign secret key and password"},
+        {"kind": "input", "subject": "artifact paths and signature destinations"}
+      ],
+      "availability_policy": "block",
+      "block_reason": "No exact minisign pin, local secret-provider contract, or typed artifact subjects exist. The hosted workflow also treats a missing minisign key as success.",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: minisign sign"]
+    },
+    {
+      "id": "signing.cosign-keyless",
+      "category": "signing",
+      "requirement": "release",
+      "local_state": "blocked",
+      "provider": "route-arbiter.cosign-keyless",
+      "blocked_on": [
+        {"kind": "tool_pin", "subject": "cosign"},
+        {"kind": "provider", "subject": "local OIDC signing identity"},
+        {"kind": "input", "subject": "artifact paths and verification identity"}
+      ],
+      "availability_policy": "block",
+      "block_reason": "No exact cosign pin, app-native OIDC identity, or typed artifact/verification-identity inputs exist for local keyless signing.",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: cosign keyless sign and verify"]
     }
   ]
 }
