@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Validate and audit the W1TN3SS local-gate manifest without running gates.
+
+Mapped means an exact local invocation is declared. It never means that the
+invocation ran or passed. Missing executables and blocked providers remain
+blocking outcomes; they are never converted to skips or success.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+
+CATEGORIES = {
+    "format",
+    "lint",
+    "static",
+    "unit",
+    "integration",
+    "security",
+    "sbom",
+    "provenance",
+    "release",
+}
+LOCAL_STATES = {"mapped", "blocked"}
+REQUIREMENTS = {"always", "release"}
+AVAILABILITY_POLICIES = {"block"}
+ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$")
+
+
+class ManifestError(ValueError):
+    """Raised when a manifest violates the closed local-gate contract."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ManifestError(message)
+
+
+def load_manifest(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ManifestError(f"cannot read manifest {path}: {exc}") from exc
+    _require(isinstance(value, dict), "manifest root must be an object")
+    return value
+
+
+def validate_manifest(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    _require(manifest.get("schema_version") == 1, "schema_version must be 1")
+
+    repository = manifest.get("repository")
+    _require(isinstance(repository, dict), "repository must be an object")
+    _require(repository.get("local_authority") == "route-arbiter", "local_authority must be route-arbiter")
+    _require(repository.get("hosted_workflows_are_authoritative") is False, "hosted workflows must not be authoritative")
+
+    pins = manifest.get("tool_pins")
+    _require(isinstance(pins, dict), "tool_pins must be an object")
+    for tool, version in pins.items():
+        _require(isinstance(tool, str) and tool, "tool pin names must be non-empty strings")
+        _require(isinstance(version, str) and version, f"tool pin {tool!r} must have a version")
+
+    gates = manifest.get("gates")
+    _require(isinstance(gates, list) and gates, "gates must be a non-empty array")
+    by_id: dict[str, dict[str, Any]] = {}
+    observed_categories: set[str] = set()
+
+    for index, gate in enumerate(gates):
+        label = f"gates[{index}]"
+        _require(isinstance(gate, dict), f"{label} must be an object")
+        gate_id = gate.get("id")
+        _require(isinstance(gate_id, str) and ID_PATTERN.fullmatch(gate_id) is not None, f"{label}.id is invalid")
+        _require(gate_id not in by_id, f"duplicate gate id: {gate_id}")
+
+        category = gate.get("category")
+        _require(category in CATEGORIES, f"{gate_id}: unknown category {category!r}")
+        _require(gate.get("requirement") in REQUIREMENTS, f"{gate_id}: invalid requirement")
+        _require(gate.get("local_state") in LOCAL_STATES, f"{gate_id}: invalid local_state")
+        _require(gate.get("availability_policy") in AVAILABILITY_POLICIES, f"{gate_id}: availability must fail closed")
+
+        argv = gate.get("argv")
+        provider = gate.get("provider")
+        _require(argv is not None or (isinstance(provider, str) and provider), f"{gate_id}: argv or provider is required")
+        if argv is not None:
+            _require(isinstance(argv, list) and argv, f"{gate_id}: argv must be a non-empty token array")
+            _require(all(isinstance(token, str) and token for token in argv), f"{gate_id}: argv tokens must be non-empty strings")
+            probes = gate.get("availability_probes", [gate.get("tool")])
+            _require(isinstance(probes, list) and probes, f"{gate_id}: availability_probes must be a non-empty array")
+            _require(all(isinstance(probe, str) and probe for probe in probes), f"{gate_id}: availability probes must be non-empty strings")
+        tool = gate.get("tool")
+        if tool in pins:
+            _require(gate.get("version") == pins[tool], f"{gate_id}: version must match tool_pins[{tool!r}]")
+        if gate["local_state"] == "blocked":
+            _require(isinstance(gate.get("block_reason"), str) and gate["block_reason"], f"{gate_id}: blocked gate needs block_reason")
+
+        hosted = gate.get("hosted_equivalent")
+        _require(isinstance(hosted, list) and all(isinstance(item, str) for item in hosted), f"{gate_id}: hosted_equivalent must be a string array")
+
+        observed_categories.add(category)
+        by_id[gate_id] = gate
+
+    missing_categories = sorted(CATEGORIES - observed_categories)
+    _require(not missing_categories, f"manifest does not map categories: {', '.join(missing_categories)}")
+
+    profiles = manifest.get("profiles")
+    _require(isinstance(profiles, dict) and profiles, "profiles must be a non-empty object")
+    for profile_name, gate_ids in profiles.items():
+        _require(isinstance(profile_name, str) and profile_name, "profile names must be non-empty strings")
+        _require(isinstance(gate_ids, list) and gate_ids, f"profile {profile_name!r} must be a non-empty array")
+        _require(all(isinstance(gate_id, str) for gate_id in gate_ids), f"profile {profile_name!r} gate ids must be strings")
+        _require(len(gate_ids) == len(set(gate_ids)), f"profile {profile_name!r} has duplicate gate ids")
+        unknown = sorted(set(gate_ids) - by_id.keys())
+        _require(not unknown, f"profile {profile_name!r} references unknown gates: {', '.join(unknown)}")
+
+    release_ids = profiles.get("release")
+    _require(isinstance(release_ids, list), "release profile is required")
+    release_categories = {by_id[gate_id]["category"] for gate_id in release_ids}
+    missing_release = sorted(CATEGORIES - release_categories)
+    _require(not missing_release, f"release profile omits categories: {', '.join(missing_release)}")
+    return by_id
+
+
+def profile_report(manifest: dict[str, Any], by_id: dict[str, dict[str, Any]], profile: str, probe: bool) -> tuple[dict[str, Any], int]:
+    gate_ids = manifest["profiles"].get(profile)
+    if gate_ids is None:
+        raise ManifestError(f"unknown profile: {profile}")
+
+    results: list[dict[str, str]] = []
+    blocking = 0
+    for gate_id in gate_ids:
+        gate = by_id[gate_id]
+        outcome = "mapped-not-run"
+        reason = "exact local invocation declared; execution evidence is still required"
+        if gate["local_state"] == "blocked":
+            outcome = "blocked"
+            reason = gate["block_reason"]
+            blocking += 1
+        elif probe:
+            executables = gate.get("availability_probes", [gate["tool"]])
+            unresolved = [executable for executable in executables if "${" in executable]
+            unavailable = [executable for executable in executables if "${" not in executable and shutil.which(executable) is None]
+            if unresolved:
+                outcome = "blocked"
+                reason = f"unresolved executable placeholder(s): {', '.join(unresolved)}"
+                blocking += 1
+            elif unavailable:
+                outcome = "unavailable"
+                reason = f"required executable(s) not found on PATH: {', '.join(unavailable)}"
+                blocking += 1
+            else:
+                outcome = "available-not-run"
+                reason = f"required executable(s) found: {', '.join(executables)}"
+        results.append({"id": gate_id, "outcome": outcome, "reason": reason})
+
+    report = {
+        "profile": profile,
+        "probe": probe,
+        "executed": False,
+        "blocking_count": blocking,
+        "results": results,
+    }
+    return report, 2 if blocking else 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="validate structure only")
+    mode.add_argument("--profile", metavar="NAME", help="report declared blockers without probing tools")
+    mode.add_argument("--probe", metavar="NAME", help="report blockers and required executable availability")
+    parser.add_argument("manifest", nargs="?", type=Path, default=Path("ci/local-gates.json"))
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        manifest = load_manifest(args.manifest)
+        by_id = validate_manifest(manifest)
+        if args.check:
+            print(json.dumps({"valid": True, "gate_count": len(by_id), "executed": False}, sort_keys=True))
+            return 0
+        profile = args.profile if args.profile is not None else args.probe
+        report, return_code = profile_report(manifest, by_id, profile, probe=args.probe is not None)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return return_code
+    except ManifestError as exc:
+        print(json.dumps({"valid": False, "error": str(exc), "executed": False}, sort_keys=True), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

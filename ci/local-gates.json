@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "repository": {
+    "slug": "46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS",
+    "visibility": "public",
+    "default_branch": "main",
+    "local_authority": "route-arbiter",
+    "hosted_workflows_are_authoritative": false,
+    "scope": "build, test, security, and release metadata only",
+    "protected_runtime_globs": [
+      "crates/**"
+    ]
+  },
+  "tool_pins": {
+    "cargo-audit": "0.22.2",
+    "cargo-auditable": "0.7.0",
+    "cargo-vet": "0.10.1",
+    "gitleaks": "8.30.1",
+    "grype": "0.114.0",
+    "osv-scanner": "2.3.8",
+    "syft": "1.45.1"
+  },
+  "profiles": {
+    "manifest": [
+      "static.manifest"
+    ],
+    "change": [
+      "static.manifest",
+      "static.rust-toolchain-pin",
+      "format.rustfmt",
+      "lint.clippy",
+      "static.cargo-check",
+      "unit.cargo-test-lib",
+      "integration.cargo-test-targets",
+      "integration.workspace-regression",
+      "integration.coverage",
+      "security.gitleaks",
+      "security.cargo-audit",
+      "security.cargo-vet"
+    ],
+    "release": [
+      "static.manifest",
+      "static.rust-toolchain-pin",
+      "format.rustfmt",
+      "lint.clippy",
+      "static.cargo-check",
+      "unit.cargo-test-lib",
+      "integration.cargo-test-targets",
+      "integration.workspace-regression",
+      "integration.coverage",
+      "security.gitleaks",
+      "security.cargo-audit",
+      "security.cargo-vet",
+      "sbom.syft-cyclonedx",
+      "security.grype-sbom",
+      "security.osv-sbom",
+      "release.auditable-build",
+      "release.clean-tagged-source",
+      "provenance.generate-slsa-v1",
+      "provenance.minisign",
+      "provenance.verify-slsa"
+    ]
+  },
+  "gates": [
+    {
+      "id": "static.manifest",
+      "category": "static",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "python",
+      "version": ">=3.11",
+      "argv": ["python", "tools/local_gate_manifest.py", "--check", "ci/local-gates.json"],
+      "availability_policy": "block",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "static.rust-toolchain-pin",
+      "category": "static",
+      "requirement": "always",
+      "local_state": "blocked",
+      "provider": "repository.rust-toolchain-file",
+      "availability_policy": "block",
+      "block_reason": "The repository declares a moving stable toolchain in hosted workflows and has no rust-toolchain.toml pin. Select and commit a tested exact toolchain before treating local or release results as reproducible.",
+      "hosted_equivalent": [".github/workflows/ci.yml: quality and coverage toolchain setup"]
+    },
+    {
+      "id": "format.rustfmt",
+      "category": "format",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo",
+      "version": "repository-rust-toolchain",
+      "argv": ["cargo", "fmt", "--all", "--", "--check"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: cargo fmt"]
+    },
+    {
+      "id": "lint.clippy",
+      "category": "lint",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo",
+      "version": "repository-rust-toolchain",
+      "argv": ["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: cargo clippy"]
+    },
+    {
+      "id": "static.cargo-check",
+      "category": "static",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo",
+      "version": "repository-rust-toolchain",
+      "argv": ["cargo", "check", "--workspace", "--all-targets", "--all-features", "--locked"],
+      "availability_policy": "block",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "unit.cargo-test-lib",
+      "category": "unit",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo",
+      "version": "repository-rust-toolchain",
+      "argv": ["cargo", "test", "--workspace", "--lib", "--locked"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: cargo test"]
+    },
+    {
+      "id": "integration.cargo-test-targets",
+      "category": "integration",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo",
+      "version": "repository-rust-toolchain",
+      "argv": ["cargo", "test", "--workspace", "--tests", "--locked"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: cargo test"]
+    },
+    {
+      "id": "integration.workspace-regression",
+      "category": "integration",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo",
+      "version": "repository-rust-toolchain",
+      "argv": ["cargo", "test", "--all", "--locked"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: cargo test"]
+    },
+    {
+      "id": "integration.coverage",
+      "category": "integration",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo-llvm-cov",
+      "version": "tool-pin-required",
+      "argv": ["cargo", "llvm-cov", "nextest", "--all-features", "--workspace", "--locked", "--ignore-filename-regex", "(crash-capture[\\/]src[\\/](client|bin[\\/]monitor)\\.rs|transport-tor[\\/]src[\\/]arti_connector\\.rs)", "--fail-under-lines", "95"],
+      "availability_probes": ["cargo", "cargo-llvm-cov", "cargo-nextest"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: cargo llvm-cov"]
+    },
+    {
+      "id": "security.gitleaks",
+      "category": "security",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "gitleaks",
+      "version": "8.30.1",
+      "argv": ["gitleaks", "detect", "--source", ".", "--redact", "--verbose", "--exit-code", "1"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/ci.yml: gitleaks detect"]
+    },
+    {
+      "id": "security.cargo-audit",
+      "category": "security",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo-audit",
+      "version": "0.22.2",
+      "argv": ["cargo", "audit", "--deny", "warnings"],
+      "availability_probes": ["cargo", "cargo-audit"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: cargo-audit"]
+    },
+    {
+      "id": "security.cargo-vet",
+      "category": "security",
+      "requirement": "always",
+      "local_state": "mapped",
+      "tool": "cargo-vet",
+      "version": "0.10.1",
+      "argv": ["cargo", "vet", "--locked"],
+      "availability_probes": ["cargo", "cargo-vet"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: cargo-vet"]
+    },
+    {
+      "id": "sbom.syft-cyclonedx",
+      "category": "sbom",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "syft",
+      "version": "1.45.1",
+      "argv": ["syft", ".", "-o", "cyclonedx-json=target/w1tn3ss.cdx.json", "-q"],
+      "availability_policy": "block",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "security.grype-sbom",
+      "category": "security",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "grype",
+      "version": "0.114.0",
+      "argv": ["grype", "sbom:target/w1tn3ss.cdx.json", "--fail-on", "high", "-o", "json", "-q"],
+      "availability_policy": "block",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "security.osv-sbom",
+      "category": "security",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "osv-scanner",
+      "version": "2.3.8",
+      "argv": ["osv-scanner", "--format", "json", "--sbom", "target/w1tn3ss.cdx.json"],
+      "availability_policy": "block",
+      "hosted_equivalent": []
+    },
+    {
+      "id": "release.auditable-build",
+      "category": "release",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "cargo-auditable",
+      "version": "0.7.0",
+      "argv": ["cargo", "auditable", "build", "--release", "--workspace", "--locked"],
+      "availability_probes": ["cargo", "cargo-auditable"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: cargo-auditable build"]
+    },
+    {
+      "id": "release.clean-tagged-source",
+      "category": "release",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "git",
+      "version": ">=2.40",
+      "argv": ["git", "describe", "--exact-match", "--tags", "HEAD"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: v* tag trigger"]
+    },
+    {
+      "id": "provenance.generate-slsa-v1",
+      "category": "provenance",
+      "requirement": "release",
+      "local_state": "blocked",
+      "provider": "route-arbiter.slsa-provenance-v1",
+      "availability_policy": "block",
+      "block_reason": "No app-native local provider currently generates and signs SLSA v1 provenance for this satellite repository. The hosted SLSA workflow is useful corroboration but is not local authority.",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: provenance"]
+    },
+    {
+      "id": "provenance.minisign",
+      "category": "provenance",
+      "requirement": "release",
+      "local_state": "blocked",
+      "tool": "minisign",
+      "version": "tool-pin-required",
+      "argv": ["minisign", "-S", "-s", "${MINISIGN_SECRET_KEY_FILE}", "-m", "${ARTIFACT}", "-x", "${ARTIFACT}.minisig"],
+      "availability_policy": "block",
+      "block_reason": "The release workflow currently treats a missing minisign key as success, and no local secret-provider contract or exact minisign tool pin is defined.",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: minisign sign"]
+    },
+    {
+      "id": "provenance.verify-slsa",
+      "category": "provenance",
+      "requirement": "release",
+      "local_state": "mapped",
+      "tool": "slsa-verifier",
+      "version": "tool-pin-required",
+      "argv": ["slsa-verifier", "verify-artifact", "${ARTIFACT}", "--provenance-path", "${PROVENANCE}", "--source-uri", "github.com/46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS", "--source-tag", "${TAG}"],
+      "availability_policy": "block",
+      "hosted_equivalent": [".github/workflows/release-sign.yml: verify"]
+    }
+  ]
+}
