@@ -97,6 +97,15 @@ The local gate used the checksum-verified upstream Windows release asset
 The release workflow also pins cargo-auditable 0.7.5, the current signed
 upstream release, instead of resolving an unbounded tool version.
 
+The live PR run also exposed GitHub's Node 20 deprecation warning on the
+previous `actions/checkout` and `actions/cache` pins. Both workflows now use
+the exact signed Node 24 commits for checkout 7.0.1 and cache 6.1.0. The tag
+path likewise uses exact signed Node 24 commits for upload-artifact 7.0.1 and
+download-artifact 8.0.1. The SLSA reusable workflow is updated from a mutable
+version tag to the exact v2.1.0 commit. Hosted Actions remain supporting
+evidence for this public repository; they do not replace the app-owned local
+release profile.
+
 Published source was reviewed and recorded as `safe-to-deploy` for all nine
 packages introduced or changed by this lockfile update:
 
