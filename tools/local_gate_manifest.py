@@ -96,7 +96,7 @@ def _validate_success(gate_id: str, success: Any) -> None:
         all(isinstance(code, int) and not isinstance(code, bool) for code in exit_codes),
         f"{gate_id}: success.exit_codes must be integers",
     )
-    _require(len(exit_codes) == len(set(exit_codes)), f"{gate_id}: success.exit_codes contains duplicates")
+    _require(exit_codes == [0], f"{gate_id}: schema 2 success.exit_codes must be exactly [0]")
     stdout = success.get("stdout", "any")
     _require(stdout in STDOUT_PREDICATES, f"{gate_id}: invalid success.stdout predicate")
 

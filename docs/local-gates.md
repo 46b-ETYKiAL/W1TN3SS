@@ -32,7 +32,8 @@ resulting evidence before shipping.
 Schema 2 distinguishes executable gates from unresolved contracts:
 
 - every mapped gate has an exact central tool pin, placeholder-free argv, and
-  explicit exit/output success semantics;
+  explicit exit/output success semantics; schema 2 accepts only exit code `0`
+  as process success;
 - one workspace-test execution observes both the `unit` and `integration`
   families instead of replaying the same Rust tests under three gate names;
 - unresolved tools, inputs, secrets, targets, and providers have typed

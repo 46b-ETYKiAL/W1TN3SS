@@ -72,6 +72,14 @@ class LocalGateManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(local_gate_manifest.ManifestError, "success predicate"):
             local_gate_manifest.validate_manifest(invalid)
 
+    def test_nonzero_success_exit_code_is_rejected(self) -> None:
+        for exit_codes in ([1], [0, 1]):
+            with self.subTest(exit_codes=exit_codes):
+                invalid = copy.deepcopy(self.manifest)
+                invalid["gates"][0]["success"]["exit_codes"] = exit_codes
+                with self.assertRaisesRegex(local_gate_manifest.ManifestError, "must be exactly \\[0\\]"):
+                    local_gate_manifest.validate_manifest(invalid)
+
     def test_blocked_gate_requires_typed_blockers_and_no_argv(self) -> None:
         invalid = copy.deepcopy(self.manifest)
         gate = next(gate for gate in invalid["gates"] if gate["id"] == "coverage.local-coverage")
