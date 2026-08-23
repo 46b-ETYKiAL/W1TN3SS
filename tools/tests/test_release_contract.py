@@ -23,12 +23,8 @@ TAG = "itasha-report-core-v0.2.0"
 
 
 class ReleaseContractTests(unittest.TestCase):
-    def make_bundle(self, root: Path) -> Path:
-        dist = root / "dist"
-        dist.mkdir()
-        package, version = contract.parse_tag(TAG)
-        artifact_name, names = contract.expected_bundle_names(package, version)
-        artifact = dist / artifact_name
+    def write_archive(self, artifact: Path, package: str, version: str) -> None:
+        artifact.parent.mkdir(exist_ok=True)
         prefix = f"w1tn3ss-sdk-{package}-v{version}/"
         source_paths = ["Cargo.toml", *contract.PACKAGE_PATHS.values()]
         with tarfile.open(
@@ -40,6 +36,14 @@ class ReleaseContractTests(unittest.TestCase):
                 member.mtime = 0
                 member.size = len(contents)
                 archive.addfile(member, io.BytesIO(contents))
+
+    def make_bundle(self, root: Path) -> Path:
+        bundle = root / "corroboration"
+        bundle.mkdir()
+        package, version = contract.parse_tag(TAG)
+        artifact_name, names = contract.expected_corroboration_names(package, version)
+        artifact = bundle / artifact_name
+        self.write_archive(artifact, package, version)
         source_file_count, source_path_manifest_sha256 = contract.inspect_source_archive(
             artifact, package, version, COMMIT
         )
@@ -48,31 +52,40 @@ class ReleaseContractTests(unittest.TestCase):
                 "bytes": artifact.stat().st_size,
                 "name": artifact_name,
                 "sha256": contract.sha256_file(artifact),
-                "type": "git-source-archive",
+                "type": "git-source-corroboration-archive",
             },
+            "authority": contract.CORROBORATION_AUTHORITY,
             "commit": COMMIT,
             "package": package,
+            "publication_authorized": False,
             "repository": contract.CANONICAL_REPOSITORY,
-            "schema": contract.SCHEMA,
+            "schema": contract.CORROBORATION_SCHEMA,
             "source_file_count": source_file_count,
             "source_path_manifest_sha256": source_path_manifest_sha256,
             "tag": TAG,
             "tree": TREE,
             "version": version,
         }
-        contract.write_json_atomic(dist / contract.MANIFEST_NAME, manifest)
+        contract.write_json_atomic(bundle / contract.CORROBORATION_MANIFEST_NAME, manifest)
         checksums = (
             f"{contract.sha256_file(artifact)}  {artifact_name}\n"
-            f"{contract.sha256_file(dist / contract.MANIFEST_NAME)}  {contract.MANIFEST_NAME}\n"
+            f"{contract.sha256_file(bundle / contract.CORROBORATION_MANIFEST_NAME)}  "
+            f"{contract.CORROBORATION_MANIFEST_NAME}\n"
         )
-        (dist / contract.CHECKSUMS_NAME).write_text(checksums, encoding="ascii", newline="\n")
-        for name in names - {artifact_name, contract.MANIFEST_NAME, contract.CHECKSUMS_NAME}:
-            (dist / name).write_bytes(b"nonempty signature")
-        return dist
+        (bundle / contract.CORROBORATION_CHECKSUMS_NAME).write_text(
+            checksums, encoding="ascii", newline="\n"
+        )
+        for name in names - {
+            artifact_name,
+            contract.CORROBORATION_MANIFEST_NAME,
+            contract.CORROBORATION_CHECKSUMS_NAME,
+        }:
+            (bundle / name).write_bytes(b"nonempty keyless corroboration")
+        return bundle
 
     def verify(self, dist: Path) -> dict[str, object]:
-        return contract.verify_bundle(
-            dist=dist,
+        return contract.verify_corroboration(
+            bundle=dist,
             tag=TAG,
             repository=contract.CANONICAL_REPOSITORY,
             commit=COMMIT,
@@ -96,7 +109,7 @@ class ReleaseContractTests(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaises(contract.ContractError):
                 contract.parse_tag(tag)
 
-    def test_prepare_refuses_to_replace_any_repository_directory_but_dist(self) -> None:
+    def test_prepare_refuses_to_replace_any_repository_directory_but_corroboration(self) -> None:
         for protected_name in [".git", "crates", "release"]:
             with self.subTest(protected_name=protected_name), tempfile.TemporaryDirectory() as temporary:
                 repo = Path(temporary)
@@ -105,9 +118,9 @@ class ReleaseContractTests(unittest.TestCase):
                 sentinel = protected / "must-survive"
                 sentinel.write_bytes(b"preserve me")
                 with self.assertRaises(contract.ContractError):
-                    contract.prepare(
+                    contract.prepare_corroboration(
                         repo=repo,
-                        dist=protected,
+                        output=protected,
                         tag=TAG,
                         repository=contract.CANONICAL_REPOSITORY,
                         cargo="cargo",
@@ -156,11 +169,17 @@ class ReleaseContractTests(unittest.TestCase):
                 if mutation == "extra":
                     (dist / "unreviewed.bin").write_bytes(b"x")
                 elif mutation == "missing":
-                    (dist / "w1tn3ss-sdk-itasha-report-core-v0.2.0.tar.minisig").unlink()
+                    (
+                        dist
+                        / "w1tn3ss-sdk-itasha-report-core-v0.2.0.source-corroboration.tar.sigstore.json"
+                    ).unlink()
                 elif mutation == "empty":
-                    (dist / "w1tn3ss-sdk-itasha-report-core-v0.2.0.tar.sigstore.json").write_bytes(b"")
+                    (dist / contract.CORROBORATION_MANIFEST_NAME).write_bytes(b"")
                 else:
-                    (dist / "w1tn3ss-sdk-itasha-report-core-v0.2.0.tar").write_bytes(b"substituted")
+                    (
+                        dist
+                        / "w1tn3ss-sdk-itasha-report-core-v0.2.0.source-corroboration.tar"
+                    ).write_bytes(b"substituted")
                 with self.assertRaises(contract.ContractError):
                     self.verify(dist)
 
@@ -201,7 +220,7 @@ class ReleaseContractTests(unittest.TestCase):
     def test_manifest_duplicate_key_and_subject_mismatch_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             dist = self.make_bundle(Path(temporary))
-            path = dist / contract.MANIFEST_NAME
+            path = dist / contract.CORROBORATION_MANIFEST_NAME
             document = path.read_text(encoding="utf-8")
             path.write_text(document.replace('"commit":', '"commit": "3",\n  "commit":', 1), encoding="utf-8")
             with self.assertRaises(contract.ContractError):
@@ -209,11 +228,127 @@ class ReleaseContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             dist = self.make_bundle(Path(temporary))
-            manifest = json.loads((dist / contract.MANIFEST_NAME).read_text(encoding="utf-8"))
+            manifest = json.loads(
+                (dist / contract.CORROBORATION_MANIFEST_NAME).read_text(encoding="utf-8")
+            )
             manifest["tree"] = "4" * 40
-            contract.write_json_atomic(dist / contract.MANIFEST_NAME, manifest)
+            contract.write_json_atomic(
+                dist / contract.CORROBORATION_MANIFEST_NAME, manifest
+            )
             with self.assertRaises(contract.ContractError):
                 self.verify(dist)
+
+    def test_corroboration_authority_state_is_exact_and_false(self) -> None:
+        for field, value in (
+            ("authority", "release-authority"),
+            ("publication_authorized", True),
+        ):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as temporary:
+                bundle = self.make_bundle(Path(temporary))
+                path = bundle / contract.CORROBORATION_MANIFEST_NAME
+                manifest = json.loads(path.read_text(encoding="utf-8"))
+                manifest[field] = value
+                contract.write_json_atomic(path, manifest)
+                with self.assertRaises(contract.ContractError):
+                    self.verify(bundle)
+
+    def test_future_local_release_verifier_is_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / "release-bundle"
+            bundle.mkdir()
+            package, version = contract.parse_tag(TAG)
+            artifact_name, names = contract.expected_release_bundle_names(
+                package, version
+            )
+            artifact = bundle / artifact_name
+            self.write_archive(artifact, package, version)
+            count, inventory = contract.inspect_source_archive(
+                artifact, package, version, COMMIT
+            )
+            manifest = {
+                "artifact": {
+                    "bytes": artifact.stat().st_size,
+                    "name": artifact_name,
+                    "sha256": contract.sha256_file(artifact),
+                    "type": "git-source-archive",
+                },
+                "commit": COMMIT,
+                "package": package,
+                "repository": contract.CANONICAL_REPOSITORY,
+                "schema": contract.RELEASE_SCHEMA,
+                "source_file_count": count,
+                "source_path_manifest_sha256": inventory,
+                "tag": TAG,
+                "tree": TREE,
+                "version": version,
+            }
+            manifest_path = bundle / contract.RELEASE_MANIFEST_NAME
+            contract.write_json_atomic(manifest_path, manifest)
+            checksums = (
+                f"{contract.sha256_file(artifact)}  {artifact_name}\n"
+                f"{contract.sha256_file(manifest_path)}  {contract.RELEASE_MANIFEST_NAME}\n"
+            )
+            (bundle / contract.RELEASE_CHECKSUMS_NAME).write_text(
+                checksums, encoding="ascii", newline="\n"
+            )
+            for name in names - {
+                artifact_name,
+                contract.RELEASE_MANIFEST_NAME,
+                contract.RELEASE_CHECKSUMS_NAME,
+            }:
+                (bundle / name).write_bytes(b"nonempty offline signature")
+            public_key = root / "minisign.pub"
+            public_key.write_text("untrusted comment: fixture\nRWTfixture\n", encoding="ascii")
+            binary = root / "minisign"
+            binary.write_bytes(b"fixture executable")
+
+            with mock.patch.object(
+                contract,
+                "run_checked",
+                return_value=SimpleNamespace(stdout="", stderr="", returncode=0),
+            ) as verifier:
+                verified = contract.verify_release_bundle(
+                    bundle=bundle,
+                    tag=TAG,
+                    repository=contract.CANONICAL_REPOSITORY,
+                    commit=COMMIT,
+                    tree=TREE,
+                    minisign_public_key=public_key,
+                    minisign_binary=binary,
+                )
+            self.assertEqual(verified["commit"], COMMIT)
+            self.assertEqual(verifier.call_count, 2)
+
+            public_key.unlink()
+            with self.assertRaises(contract.ContractError):
+                contract.verify_release_bundle(
+                    bundle=bundle,
+                    tag=TAG,
+                    repository=contract.CANONICAL_REPOSITORY,
+                    commit=COMMIT,
+                    tree=TREE,
+                    minisign_public_key=public_key,
+                    minisign_binary=binary,
+                )
+
+            public_key.write_text(
+                "untrusted comment: fixture\nRWTfixture\n", encoding="ascii"
+            )
+            with mock.patch.object(
+                contract,
+                "run_checked",
+                side_effect=contract.ContractError("signature denied"),
+            ), self.assertRaises(contract.ContractError):
+                contract.verify_release_bundle(
+                    bundle=bundle,
+                    tag=TAG,
+                    repository=contract.CANONICAL_REPOSITORY,
+                    commit=COMMIT,
+                    tree=TREE,
+                    minisign_public_key=public_key,
+                    minisign_binary=binary,
+                )
 
 
 if __name__ == "__main__":

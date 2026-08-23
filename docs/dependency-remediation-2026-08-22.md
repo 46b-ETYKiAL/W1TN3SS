@@ -332,22 +332,24 @@ Captured results for this branch:
   explicitly and asserts each compiler's release plus commit hash before
   checking. The repository's 1.98 toolchain file therefore cannot turn an MSRV
   job into a false green.
-- the release path now recognizes that this repository ships a multi-crate SDK,
+- the source-package path now recognizes that this repository ships a
+  multi-crate SDK,
   not a workspace-wide binary distribution. A strict package-specific tag is
   bound to one Cargo manifest version, commit, and tree. The actual consumption
   contract is Cargo's exact-tag Git dependency, which traverses the repository
   to find the selected crate and retains its sibling path dependencies. A
   dependent `cargo package` rehearsal proved this distinction: it failed when
   Cargo correctly attempted to resolve the unpublished core crate through
-  crates.io. The release therefore creates a deterministic, complete Git source
-  archive rather than bypassing Cargo verification with `--no-verify` or
+  crates.io. The hosted check therefore creates a deterministic, complete Git
+  source archive rather than bypassing Cargo verification with `--no-verify` or
   publishing an unusable dependent `.crate`. The archive path inventory and
-  canonical manifest are signed with Sigstore bundles and the required offline
-  Minisign identity, round-tripped through clean artifact storage, and verified
-  again before a draft release can become public. Missing Minisign key custody
-  or the separately reviewed committed public key blocks release. Crates.io
-  publication remains a distinct, irreversible future operation and is not
-  implied by this GitHub release.
+  corroboration manifest receive keyless Sigstore/SLSA hosted-builder evidence,
+  round-trip through short-lived artifact storage, and are verified again as CI
+  evidence. They carry no offline author signature and cannot publish. The
+  separate local release-bundle verifier remains fail closed for future
+  Minisign-signed bytes, but verification does not authorize publication.
+  Route Tasks 17.20, 17.23, 17.21, and 17.17 remain required before any GitHub
+  Release, crate publication, or other public distribution operation.
 - package metadata, integration instructions, issue/security links, and the
   issue-form example use the canonical `46b-ETYKiAL/W1TN3SS` repository
   identity rather than its historical redirect.

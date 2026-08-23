@@ -1,13 +1,12 @@
-# W1TN3SS SDK package assurance and public-release corroboration.
+# W1TN3SS SDK public source corroboration.
 #
-# Route Arbiter's app-owned local profile is the release authority. This public
-# workflow independently rebuilds, signs, round-trips, verifies, and hosts the
-# exact Git source archive selected by a package-specific tag. Cargo consumes
-# this multi-crate workspace through exact Git tags, so the archive retains the
-# sibling path dependencies instead of pretending they already exist on
-# crates.io. It never signs arbitrary target/release executables.
+# This workflow emits short-lived corroborative evidence, not a release. It has
+# no offline author key, publication credential, protected-environment claim,
+# or Route authorization receipt. Keyless Cosign and SLSA identify this hosted
+# workflow only. Publication remains blocked by the Route tasks documented in
+# release/README.md.
 
-name: release-sign
+name: source-corroboration
 
 on:
   push:
@@ -20,12 +19,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-sign-${{ github.ref }}
+  group: source-corroboration-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   supply-chain:
-    name: supply-chain (audit / vet / release-contract)
+    name: supply-chain (audit / vet / corroboration-contract)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout complete source identity
@@ -57,11 +56,11 @@ jobs:
           }
           cargo vet --locked
 
-      - name: Exercise the exact package-release contract
+      - name: Exercise the exact source-corroboration contract
         run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
 
-  build-and-sign:
-    name: archive + sign exact release subjects
+  build-corroboration:
+    name: build keyless source corroboration
     needs: [supply-chain]
     if: startsWith(github.ref, 'refs/tags/itasha-')
     runs-on: ubuntu-latest
@@ -88,200 +87,119 @@ jobs:
         with:
           toolchain: 1.98.0
 
-      - name: Prepare the exact multi-crate source archive
+      - name: Prepare the exact multi-crate source archive as corroboration
         id: package
-        # The tool binds tag/commit/tree/package/version, validates every
-        # workspace manifest is present, and creates two SLSA subjects.
-        run: python tools/release_contract.py prepare --github-output "$GITHUB_OUTPUT"
+        run: >-
+          python tools/release_contract.py prepare-corroboration
+          --github-output "$GITHUB_OUTPUT"
 
       - name: Install exact Cosign
         uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22 # v4.1.0
         with:
           cosign-release: v3.1.2
 
-      - name: Install checksum-pinned Minisign
-        env:
-          MINISIGN_ARCHIVE_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
-          MINISIGN_VERSION: "0.12"
+      - name: Create keyless hosted-workflow corroboration
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/minisign.tar.gz"
-          curl --fail --location --proto '=https' --tlsv1.2 \
-            "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" \
-            --output "$archive"
-          echo "${MINISIGN_ARCHIVE_SHA256}  ${archive}" | sha256sum --check --strict
-          tar -xzf "$archive" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
-          install -m 0755 "$RUNNER_TEMP/minisign-linux/x86_64/minisign" "$RUNNER_TEMP/minisign"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-
-      - name: Sign the archive and its exact manifest
-        env:
-          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -z "${MINISIGN_SECRET_KEY:-}" ]; then
-            echo '::error::MINISIGN_SECRET_KEY is required; an unsigned offline anchor cannot release'
-            exit 1
-          fi
-          if [ -z "${MINISIGN_PASSWORD:-}" ]; then
-            echo '::error::MINISIGN_PASSWORD is required for the protected release key'
-            exit 1
-          fi
-          key="$RUNNER_TEMP/w1tn3ss-minisign.key"
-          cleanup_key() { rm -f -- "$key"; }
-          trap cleanup_key EXIT INT TERM
-          printf '%s' "$MINISIGN_SECRET_KEY" > "$key"
-          chmod 0600 "$key"
-          for artifact in "dist/${{ steps.package.outputs.artifact }}" dist/release-manifest.json; do
+          for artifact in \
+            "corroboration/${{ steps.package.outputs.artifact }}" \
+            corroboration/source-corroboration.json
+          do
             cosign sign-blob --yes --bundle "$artifact.sigstore.json" "$artifact"
-            printf '%s\n' "$MINISIGN_PASSWORD" | \
-              minisign -S -s "$key" -m "$artifact" -x "$artifact.minisig"
           done
 
-      - name: Enforce exact signed-bundle shape before upload
-        run: |
-          python tools/release_contract.py verify \
-            --tree "${{ steps.package.outputs.tree }}"
+      - name: Enforce the exact corroboration allowlist before upload
+        run: >-
+          python tools/release_contract.py verify-corroboration
+          --bundle corroboration
+          --tree "${{ steps.package.outputs.tree }}"
 
-      - name: Upload one immutable round-trip candidate
+      - name: Upload source-corroboration-only evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: signed-release
-          path: dist/
+          name: source-corroboration-only-${{ steps.package.outputs.tag }}
+          path: corroboration/
           if-no-files-found: error
           retention-days: 5
 
   provenance:
-    needs: [build-and-sign]
+    needs: [build-corroboration]
     permissions:
       actions: read
       contents: read
       id-token: write
-    # The SLSA generator explicitly requires an exact semantic release tag so
-    # its own builder identity is verifiable; a commit SHA is not supported.
+    # This SLSA record corroborates the hosted builder. It is not Route
+    # authorization and does not carry an offline author signature.
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
     with:
-      base64-subjects: ${{ needs.build-and-sign.outputs.subjects }}
-      provenance-name: w1tn3ss-release.intoto.jsonl
+      base64-subjects: ${{ needs.build-corroboration.outputs.subjects }}
+      provenance-name: w1tn3ss-source-corroboration.intoto.jsonl
       upload-assets: false
 
-  verify:
-    name: verify clean-download package and signatures
-    needs: [build-and-sign]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout verifier and pinned public trust root
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download the signed candidate into a clean directory
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: signed-release
-          path: dist
-
-      - name: Install exact Cosign
-        uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22 # v4.1.0
-        with:
-          cosign-release: v3.1.2
-
-      - name: Install checksum-pinned Minisign
-        env:
-          MINISIGN_ARCHIVE_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
-          MINISIGN_VERSION: "0.12"
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/minisign.tar.gz"
-          curl --fail --location --proto '=https' --tlsv1.2 \
-            "https://github.com/jedisct1/minisign/releases/download/${MINISIGN_VERSION}/minisign-${MINISIGN_VERSION}-linux.tar.gz" \
-            --output "$archive"
-          echo "${MINISIGN_ARCHIVE_SHA256}  ${archive}" | sha256sum --check --strict
-          tar -xzf "$archive" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
-          install -m 0755 "$RUNNER_TEMP/minisign-linux/x86_64/minisign" "$RUNNER_TEMP/minisign"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-
-      - name: Verify exact allowlist, checksums, workflow identity, and offline anchor
-        run: |
-          set -euo pipefail
-          test -s release/minisign.pub || {
-            echo '::error::release/minisign.pub is required and must be separately reviewed before any release'
-            exit 1
-          }
-          python tools/release_contract.py verify \
-            --tree "${{ needs.build-and-sign.outputs.tree }}"
-          for artifact in "dist/${{ needs.build-and-sign.outputs.artifact }}" dist/release-manifest.json; do
-            cosign verify-blob "$artifact" \
-              --bundle "$artifact.sigstore.json" \
-              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@${GITHUB_REF}" \
-              --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
-            minisign -V -p release/minisign.pub -m "$artifact" -x "$artifact.minisig"
-          done
-
-  publish:
-    name: publish only the verified package bundle
-    needs: [build-and-sign, provenance, verify]
+  verify-corroboration:
+    name: verify clean-download corroborative evidence
+    needs: [build-corroboration, provenance]
     runs-on: ubuntu-latest
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
-      - name: Checkout the exact tag contract
+      - name: Checkout the verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Download the already-verified signed bundle
+      - name: Download source-corroboration-only evidence
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: signed-release
-          path: dist
+          name: source-corroboration-only-${{ needs.build-corroboration.outputs.tag }}
+          path: corroboration
 
-      - name: Download the generated provenance
+      - name: Download hosted-builder provenance
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ${{ needs.provenance.outputs.provenance-name }}
           path: provenance
 
+      - name: Install exact Cosign
+        uses: sigstore/cosign-installer@ba7bc0a3fef59531c69a25acd34668d6d3fe6f22 # v4.1.0
+        with:
+          cosign-release: v3.1.2
+
       - name: Install exact SLSA verifier
         uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
 
-      - name: Rebind the publication bundle to the exact source identity
-        run: |
-          python tools/release_contract.py verify \
-            --tree "${{ needs.build-and-sign.outputs.tree }}"
+      - name: Rebind the exact corroboration subject
+        run: >-
+          python tools/release_contract.py verify-corroboration
+          --bundle corroboration
+          --tree "${{ needs.build-corroboration.outputs.tree }}"
 
-      - name: Verify provenance covers both exact signed subjects
+      - name: Verify hosted workflow identity over both exact subjects
+        run: |
+          set -euo pipefail
+          for artifact in \
+            "corroboration/${{ needs.build-corroboration.outputs.artifact }}" \
+            corroboration/source-corroboration.json
+          do
+            cosign verify-blob "$artifact" \
+              --bundle "$artifact.sigstore.json" \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+          done
+
+      - name: Verify SLSA hosted-builder corroboration
         run: |
           set -euo pipefail
           test "$(find provenance -maxdepth 1 -type f -name '*.intoto.jsonl' | wc -l)" -eq 1
           provenance_file="$(find provenance -maxdepth 1 -type f -name '*.intoto.jsonl')"
           slsa-verifier verify-artifact \
-            "dist/${{ needs.build-and-sign.outputs.artifact }}" \
-            dist/release-manifest.json \
+            "corroboration/${{ needs.build-corroboration.outputs.artifact }}" \
+            corroboration/source-corroboration.json \
             --provenance-path "$provenance_file" \
             --source-uri "github.com/${GITHUB_REPOSITORY}" \
             --source-tag "${GITHUB_REF_NAME}"
 
-      - name: Create a draft, upload exact assets, then publish atomically
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft \
-            --verify-tag \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
-          gh release upload "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            dist/* provenance/*
-          gh release edit "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft=false
+      - name: Record the non-authoritative result
+        run: echo 'corroborative evidence, not a release; publication remains blocked'

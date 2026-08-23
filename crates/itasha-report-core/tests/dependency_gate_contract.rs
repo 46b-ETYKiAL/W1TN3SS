@@ -51,13 +51,14 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
     let release = read_workspace_file(".github/workflows/release-sign.yml");
     for required in [
         "tags: [\"itasha-*-v*\"]",
-        "python tools/release_contract.py prepare",
+        "python tools/release_contract.py prepare-corroboration",
         "exact multi-crate source archive",
         "--bundle \"$artifact.sigstore.json\"",
-        "MINISIGN_SECRET_KEY is required",
+        "id-token: write",
         "--certificate-identity \"https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@${GITHUB_REF}\"",
-        "python tools/release_contract.py verify",
-        "needs: [build-and-sign, provenance, verify]",
+        "python tools/release_contract.py verify-corroboration",
+        "source-corroboration-only",
+        "corroborative evidence, not a release",
     ] {
         assert!(
             release.contains(required),
@@ -69,6 +70,15 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         "cargo auditable build --release --workspace --locked",
         "certificate-identity-regexp",
         "skipping the offline minisign anchor",
+        "MINISIGN_SECRET_KEY",
+        "MINISIGN_PASSWORD",
+        "contents: write",
+        "gh release",
+        "GH_TOKEN",
+        "signed-release",
+        "publish:",
+        "route-authorized",
+        "w1tn3ss-release.intoto.jsonl",
     ] {
         assert!(
             !release.contains(forbidden),
@@ -86,8 +96,9 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         "SHA256SUMS",
         "git status --porcelain",
         "git archive",
-        "git-source-archive",
+        "git-source-corroboration-archive",
         "source_path_manifest_sha256",
+        "verify-release-bundle",
     ] {
         assert!(
             release_contract.contains(required),
