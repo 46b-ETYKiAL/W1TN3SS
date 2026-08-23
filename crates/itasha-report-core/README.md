@@ -193,9 +193,11 @@ locally Minisign-signed archive and manifest bytes, but byte verification does
 not authorize publication. Publication remains blocked until Route Task
 17.20, Task 17.23, Task 17.21, and Task 17.17 provide and independently accept
 the signing, authorization, publication-broker, and repository-policy
-controls. The current dependency gate is also red on an inherited audit
-observation, so the hosted corroboration lane remains unavailable rather than
-becoming a partial green.
+controls. The effective repository-root dependency gate is green only under
+the exact three committed exceptions in `.cargo/audit.toml`; its evidence
+records that policy and those ignore identities. This is not a zero-advisory
+or zero-risk state, does not authorize publication, and does not weaken the
+separate Route blockers.
 
 The upstream `age` 0.12 / `i18n-embed-fl`
 0.10.1 line replaces abandoned `proc-macro-error2` with maintained

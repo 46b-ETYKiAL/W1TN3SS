@@ -2,3 +2,4 @@
 # repository representation stable even when a Windows checkout uses CRLF.
 supply-chain/*.toml text eol=lf
 supply-chain/imports.lock text eol=lf
+.cargo/audit.toml text eol=lf

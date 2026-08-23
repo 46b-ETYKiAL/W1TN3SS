@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import unittest
 
@@ -10,6 +11,23 @@ RELEASE_README = ROOT / "release" / "README.md"
 CORE_README = ROOT / "crates" / "itasha-report-core" / "README.md"
 DEPENDENCY_STATUS = ROOT / "docs" / "dependency-remediation-2026-08-22.md"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+AUDIT_POLICY = ROOT / ".cargo" / "audit.toml"
+GIT_ATTRIBUTES = ROOT / ".gitattributes"
+
+EXPECTED_AUDIT_EXCEPTIONS = {
+    "RUSTSEC-2023-0071",
+    "RUSTSEC-2024-0436",
+    "RUSTSEC-2025-0141",
+}
+
+
+def audit_exception_records() -> list[dict[str, str]]:
+    prefix = "# audit-exception: "
+    return [
+        json.loads(line.removeprefix(prefix))
+        for line in AUDIT_POLICY.read_text(encoding="utf-8").splitlines()
+        if line.startswith(prefix)
+    ]
 
 
 class HostedAuthorityBoundaryTests(unittest.TestCase):
@@ -90,6 +108,8 @@ class HostedAuthorityBoundaryTests(unittest.TestCase):
             "Task 17.23",
             "Task 17.21",
             "Task 17.17",
+            "green only under the exact three committed exceptions",
+            "not a zero-advisory or zero-risk state",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, normalized)
@@ -100,12 +120,49 @@ class HostedAuthorityBoundaryTests(unittest.TestCase):
             with self.subTest(stale_claim=stale_claim):
                 self.assertNotIn(stale_claim, normalized)
 
-    def test_dependency_status_marks_old_green_observation_as_superseded(self) -> None:
+    def test_dependency_status_matches_effective_repository_policy(self) -> None:
         documentation = DEPENDENCY_STATUS.read_text(encoding="utf-8")
-        self.assertIn("Current dependency gate: **RED**", documentation)
-        self.assertIn("historical observation", documentation.lower())
-        self.assertIn("cargo audit --deny warnings", documentation)
-        self.assertNotIn("The release audit is now **GREEN**", documentation)
+        normalized = " ".join(documentation.split())
+        self.assertIn(
+            "Effective repository-root dependency gate: **GREEN UNDER THREE "
+            "COMMITTED EXCEPTIONS**",
+            normalized,
+        )
+        self.assertIn("cargo audit --deny warnings", normalized)
+        self.assertIn("policy-free diagnostic", normalized.lower())
+        self.assertIn("not a zero-advisory or zero-risk state", normalized.lower())
+        self.assertNotIn("Current dependency gate: **RED**", normalized)
+        for advisory_id in EXPECTED_AUDIT_EXCEPTIONS:
+            with self.subTest(advisory_id=advisory_id):
+                self.assertIn(advisory_id, normalized)
+
+    def test_audit_workflow_binds_root_and_records_resolved_policy(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("working-directory: ${{ github.workspace }}", workflow)
+        self.assertIn("cargo audit --deny warnings --json", workflow)
+        self.assertIn("tools/audit_policy_contract.py", workflow)
+
+    def test_audit_exceptions_have_machine_checked_custody(self) -> None:
+        records = audit_exception_records()
+        self.assertEqual(
+            {record["id"] for record in records}, EXPECTED_AUDIT_EXCEPTIONS
+        )
+        for record in records:
+            with self.subTest(advisory_id=record["id"]):
+                for field in (
+                    "owner",
+                    "scope",
+                    "rationale",
+                    "evidence",
+                    "review_by_utc",
+                    "expires_utc",
+                    "removal_trigger",
+                ):
+                    self.assertTrue(record.get(field), f"missing {field}")
+
+    def test_audit_policy_digest_bytes_are_cross_platform_stable(self) -> None:
+        attributes = GIT_ATTRIBUTES.read_text(encoding="utf-8")
+        self.assertIn(".cargo/audit.toml text eol=lf", attributes)
 
     def test_ci_names_python_suite_for_its_corroboration_target(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")

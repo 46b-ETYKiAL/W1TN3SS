@@ -45,7 +45,12 @@ jobs:
           cargo install cargo-vet --locked --version 0.10.0
 
       - name: Audit the complete locked dependency graph
-        run: cargo audit --deny warnings
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          cargo audit --deny warnings --json > cargo-audit.json
+          python3 tools/audit_policy_contract.py \
+            --audit-json cargo-audit.json | tee audit-policy-evidence.json
 
       - name: Enforce the committed cargo-vet policy
         run: |

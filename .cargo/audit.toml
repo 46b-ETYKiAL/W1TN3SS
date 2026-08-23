@@ -1,17 +1,22 @@
 # cargo-audit configuration for the W1TN3SS client workspace (plan-740 T5.2).
 #
-# The CI supply-chain gate runs `cargo audit --deny warnings` so a genuine
-# RUSTSEC *vulnerability* (or any NOT-explicitly-ignored warning) fails the
-# build. The three ignores below are documented, root-cause-named exceptions —
-# NOT a blanket downgrade of the gate.
+# The CI supply-chain gate runs `cargo audit --deny warnings --json` from the
+# repository root and then binds the scanner's resolved ignore identity to this
+# file with `tools/audit_policy_contract.py`. The gate is green only under the
+# exact three bounded exceptions below. That is not a zero-advisory or
+# zero-risk claim.
+#
+# `# audit-exception: ` JSON rows are the machine-checked custody metadata for
+# the adjacent cargo-audit ignore list. Keeping both in this one file avoids a
+# second exception-policy authority. Review dates are UTC and intentionally
+# fail the policy contract before an exception can silently become permanent.
 
 [advisories]
 # ---------------------------------------------------------------------------
-# The three advisories below enter ONLY via the embedded Arti (pure-Rust Tor)
-# dependency tree pulled by the opt-in `itasha-report-transport-tor` crate (the
-# anonymous onion transport). None are present in the base `itasha-report-core`
-# tree, and none are exploitable in W1TN3SS's usage. Each is a documented,
-# root-cause-named, scoped exception — NOT a blanket downgrade of the gate.
+# The three advisories below enter through the embedded Arti dependency and
+# lockfile surface pulled by the opt-in `itasha-report-transport-tor` crate.
+# None is present in the base `itasha-report-core` graph. Each exception is
+# explicit and bounded; a new or unlisted finding remains fail closed.
 #
 # RUSTSEC-2023-0071 — `rsa` Marvin timing sidechannel (medium 5.9, NO FIX).
 #
@@ -31,12 +36,14 @@
 # Removal trigger: drop when the `rsa` crate ships a constant-time fix (tracked
 # upstream) OR when `ssh-key-fork-arti` drops the RSA feature. Re-run on any
 # arti-client bump.
+# audit-exception: {"id":"RUSTSEC-2023-0071","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"optional Tor all-feature graph; rsa 0.9.10 through ssh-key-fork-arti 0.6.7, tor-key-forge 0.43.0, and tor-llcrypto 0.43.0; absent from itasha-report-core","rationale":"medium timing advisory has no fixed rsa 0.9 release; W1TN3SS does not request RSA private-key signing or decryption from Arti","evidence":"cargo tree -i rsa --workspace --all-features --locked --offline plus focused Tor feature contracts","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when a fixed rsa line is accepted by Arti or Arti removes RSA; any arti-client or ssh-key-fork-arti change forces re-review"}
 #
 # RUSTSEC-2024-0436 — `paste` unmaintained (warning, build-time only).
 #   `paste` is a BUILD-TIME proc-macro pulled by `slotmap-careful` (an Arti
 #   dependency). It emits no runtime code into any shipped binary and there is no
 #   security defect — only an "unmaintained" status with no fixed version.
 # Removal trigger: drop when `slotmap-careful` / Arti migrate off `paste`.
+# audit-exception: {"id":"RUSTSEC-2024-0436","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"optional Tor all-feature graph; paste 1.0.15 proc macro through slotmap-careful 0.7.0","rationale":"informational unmaintained warning; exact lock checksum and build-only proc-macro scope are accepted temporarily, without treating build-time code as risk-free","evidence":"cargo tree -i paste --workspace --all-features --locked --offline and locked package checksum","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when slotmap-careful or Arti migrates off paste; any slotmap-careful or Arti change forces re-review"}
 #
 # RUSTSEC-2025-0141 — `bincode` unmaintained (warning).
 #   `bincode 2.0.1` sits in `Cargo.lock` as a transitive of an Arti-tree crate
@@ -45,6 +52,7 @@
 #   is "unmaintained"-class, not a vulnerability.
 # Removal trigger: drop when the lock no longer carries `bincode`, or upstream
 # adopts a maintained successor. Re-run on any arti-client bump.
+# audit-exception: {"id":"RUSTSEC-2025-0141","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"lock-only optional serialization dependency of typed-index-collections 3.5.0; absent from resolved default, all-feature, and target-all workspace graphs","rationale":"informational unmaintained warning with no selected build-graph exposure; exact offline lock regeneration retained it and caused unrelated dependency churn, so this batch does not hand-edit the lock","evidence":"cargo tree -i bincode --target all --workspace --all-features --locked --offline prints nothing; cargo generate-lockfile --offline retained bincode and changed 794 lockfile lines","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when typed-index-collections drops bincode or a bounded lock update prunes it without unrelated churn; any typed-index-collections or Arti change forces re-review"}
 ignore = [
     "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",

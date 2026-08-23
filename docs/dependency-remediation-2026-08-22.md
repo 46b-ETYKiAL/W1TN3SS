@@ -7,14 +7,20 @@ truthful MSRV metadata, CI gates, and cargo-vet audit evidence. It does not
 change consent, reporting, crash capture, aggregation, encryption, or Tor
 transmission code.
 
-Current dependency gate: **RED**. A 2026-08-23 cached-source observation over
-the exact 607-package lock found one inherited medium advisory and two
-unmaintained-package warnings. The unchanged hosted command is
-`cargo audit --deny warnings`, so the tag-only source-corroboration lane blocks
-instead of reporting a partial green. No ignore or warning downgrade was added.
-The earlier passing audit statements below are a historical observation from a
-different advisory-source state; they are superseded for current gate status
-and must not be read as release, corroboration, or publication approval.
+Effective repository-root dependency gate: **GREEN UNDER THREE COMMITTED
+EXCEPTIONS**. `cargo audit --deny warnings` resolves `.cargo/audit.toml` and
+exits successfully only because its committed policy accepts exactly
+`RUSTSEC-2023-0071`, `RUSTSEC-2024-0436`, and `RUSTSEC-2025-0141`. Gate
+evidence records the resolved repository-relative policy, its SHA-256, and the
+exact ignore identity. This is not a zero-advisory or zero-risk state and is
+not release, corroboration, or publication approval.
+
+A policy-free diagnostic over the same 607-package lock and cached 1,225-item
+RustSec source is red: one inherited medium advisory plus two unmaintained
+warnings. That diagnostic is useful for exception review, but it is not the
+effective hosted gate because it bypasses the committed repository policy.
+The ignore set did not change in this claim-correction batch; its existing
+exceptions are now owner-bound and fail closed at their UTC review-by dates.
 
 ## Remediated findings
 
@@ -31,9 +37,9 @@ within the existing dependency constraints.
 ## Yanked `spin` blocker resolution
 
 The `spin` warning was removed without being ignored, allowed, or downgraded,
-and no new audit exception was added. This was a historical observation of the
-spin-specific remediation, not a claim that the current complete dependency
-gate is green.
+and no new audit exception was added. This remains a spin-specific remediation,
+not a claim that the complete dependency graph has zero advisories or zero
+risk.
 
 The activating production path is:
 
@@ -325,12 +331,11 @@ Captured results for this branch:
   and exact rustc 1.90.0
   (`1159e78c4747b02ef996e55082b704c09b970588`) for Tor transport and
   Tor-enabled aggregate; all four locked offline checks pass;
-- Historical observation (superseded for current gate status): cargo-audit
-  0.22.2 with the then-refreshed 1,225-advisory RustSec database scanned the
-  607-package locked graph and passed with `--deny warnings`; the former
-  RUSTSEC-2026-0173 ignore was removed. The later 2026-08-23 cached-source
-  observation described at the top of this document is red and controls the
-  current claim;
+- cargo-audit 0.22.2 with the 1,225-advisory RustSec database scanned the
+  607-package locked graph and passed with `--deny warnings` under exactly the
+  three committed exceptions named at the top of this document; the former
+  RUSTSEC-2026-0173 ignore is absent. A policy-free scan remains a red
+  diagnostic and must not be reported as the effective repository-root gate;
 - full locked all-feature workspace tests pass on the migrated graph. The
   exact cargo-vet 0.10.0 locked gate passes with 57 fully audited, 15 partially
   audited, and 531 inherited exemptions. The cryptographic subset also passed
