@@ -7,6 +7,15 @@ truthful MSRV metadata, CI gates, and cargo-vet audit evidence. It does not
 change consent, reporting, crash capture, aggregation, encryption, or Tor
 transmission code.
 
+Current dependency gate: **RED**. A 2026-08-23 cached-source observation over
+the exact 607-package lock found one inherited medium advisory and two
+unmaintained-package warnings. The unchanged hosted command is
+`cargo audit --deny warnings`, so the tag-only source-corroboration lane blocks
+instead of reporting a partial green. No ignore or warning downgrade was added.
+The earlier passing audit statements below are a historical observation from a
+different advisory-source state; they are superseded for current gate status
+and must not be read as release, corroboration, or publication approval.
+
 ## Remediated findings
 
 | Finding | Before | After | Evidence |
@@ -21,8 +30,10 @@ within the existing dependency constraints.
 
 ## Yanked `spin` blocker resolution
 
-The release audit is now **GREEN**. The `spin` warning was not ignored, allowed,
-or downgraded, and no new audit exception was added.
+The `spin` warning was removed without being ignored, allowed, or downgraded,
+and no new audit exception was added. This was a historical observation of the
+spin-specific remediation, not a claim that the current complete dependency
+gate is green.
 
 The activating production path is:
 
@@ -314,9 +325,12 @@ Captured results for this branch:
   and exact rustc 1.90.0
   (`1159e78c4747b02ef996e55082b704c09b970588`) for Tor transport and
   Tor-enabled aggregate; all four locked offline checks pass;
-- cargo-audit 0.22.2 with the refreshed 1,225-advisory RustSec database scanned
-  the 607-package locked graph and passed with `--deny warnings`; the former
-  RUSTSEC-2026-0173 ignore is removed;
+- Historical observation (superseded for current gate status): cargo-audit
+  0.22.2 with the then-refreshed 1,225-advisory RustSec database scanned the
+  607-package locked graph and passed with `--deny warnings`; the former
+  RUSTSEC-2026-0173 ignore was removed. The later 2026-08-23 cached-source
+  observation described at the top of this document is red and controls the
+  current claim;
 - full locked all-feature workspace tests pass on the migrated graph. The
   exact cargo-vet 0.10.0 locked gate passes with 57 fully audited, 15 partially
   audited, and 531 inherited exemptions. The cryptographic subset also passed

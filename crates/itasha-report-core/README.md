@@ -176,15 +176,28 @@ is **no vendor LLM / telemetry / SaaS SDK** (AES Clause 5).
 
 All dependencies are pinned exact in `Cargo.toml`. `age` is pulled with
 `default-features = false` (no `ssh` / `rsa` / `cli-common` surface) so this
-crate stays `#![forbid(unsafe_code)]`-clean. Supply-chain hardening
-(`cargo audit` + `cargo vet`) runs in `.github/workflows/release-sign.yml`.
-Releases use the exact package-specific tag form `<crate>-v<version>` and sign
-a deterministic archive of that tag's complete multi-crate Git source plus its
-exact manifest with both Sigstore and Minisign. Keeping the sibling crates in
-the archive matches the documented Cargo Git-dependency channel; a dependent
-`.crate` would instead resolve its path dependency through crates.io, where
-these first-party crates are not published. Releases do not treat an unrelated
-workspace executable as the SDK. The upstream `age` 0.12 / `i18n-embed-fl`
+crate stays `#![forbid(unsafe_code)]`-clean. The tag-triggered
+`.github/workflows/release-sign.yml` runs the fail-closed supply-chain checks
+and creates source corroboration only. For an exact package-specific tag of
+the form `<crate>-v<version>`, it builds a deterministic archive of the
+complete multi-crate Git source plus its manifest and attaches keyless Cosign
+and SLSA hosted-builder records. That five-day hosted evidence is not a
+release, does not carry an offline author signature, and cannot publish.
+
+Keeping the sibling crates in the archive matches the documented Cargo
+Git-dependency channel; a dependent `.crate` would instead resolve its path
+dependency through crates.io, where these first-party crates are not
+published. The source subject does not substitute an unrelated workspace
+executable for the SDK. The future `verify-release-bundle` command can verify
+locally Minisign-signed archive and manifest bytes, but byte verification does
+not authorize publication. Publication remains blocked until Route Task
+17.20, Task 17.23, Task 17.21, and Task 17.17 provide and independently accept
+the signing, authorization, publication-broker, and repository-policy
+controls. The current dependency gate is also red on an inherited audit
+observation, so the hosted corroboration lane remains unavailable rather than
+becoming a partial green.
+
+The upstream `age` 0.12 / `i18n-embed-fl`
 0.10.1 line replaces abandoned `proc-macro-error2` with maintained
 `proc-macro-error3`, so RUSTSEC-2026-0173 is absent and no ignore is used for
 it. The remaining narrowly scoped audit exceptions belong only to the
