@@ -127,14 +127,34 @@ def workspace_package(repo: Path, cargo: str, package: str) -> tuple[str, Path]:
         document = json.loads(metadata.stdout)
     except json.JSONDecodeError as error:
         fail(f"cargo metadata returned invalid JSON: {error}")
-    matches = [item for item in document.get("packages", []) if item.get("name") == package]
-    if len(matches) != 1:
-        fail(f"cargo metadata must contain exactly one {package!r} package")
-    item = matches[0]
+    packages = document.get("packages", [])
+    if not isinstance(packages, list):
+        fail("cargo metadata packages must be a list")
+    selected: dict[str, Any] | None = None
+    for expected_package, relative_manifest in PACKAGE_PATHS.items():
+        matches = [
+            item
+            for item in packages
+            if isinstance(item, dict) and item.get("name") == expected_package
+        ]
+        if len(matches) != 1:
+            fail(
+                "cargo metadata must contain exactly one reviewed workspace "
+                f"package named {expected_package!r}"
+            )
+        item = matches[0]
+        manifest = Path(str(item.get("manifest_path", ""))).resolve()
+        expected_manifest = (repo / relative_manifest).resolve()
+        if manifest != expected_manifest:
+            fail(
+                f"{expected_package} manifest is outside its reviewed path: {manifest}"
+            )
+        if expected_package == package:
+            selected = item
+    if selected is None:
+        fail(f"selected package {package!r} is not in the reviewed workspace")
+    item = selected
     manifest = Path(str(item.get("manifest_path", ""))).resolve()
-    expected_manifest = (repo / PACKAGE_PATHS[package]).resolve()
-    if manifest != expected_manifest:
-        fail(f"{package} manifest is outside its reviewed path: {manifest}")
     return str(item.get("version", "")), manifest
 
 
@@ -222,9 +242,13 @@ def prepare(
     *, repo: Path, dist: Path, tag: str, repository: str, cargo: str
 ) -> dict[str, str]:
     repo = repo.resolve()
-    dist = dist.resolve()
-    if dist.parent != repo:
-        fail("dist must be one direct child of the repository root")
+    requested_dist = dist if dist.is_absolute() else repo / dist
+    dist = Path(os.path.abspath(requested_dist))
+    expected_dist = repo / "dist"
+    if dist != expected_dist:
+        fail("release output must be the exact repository-root dist directory")
+    if dist.exists() and (dist.is_symlink() or dist.resolve() != expected_dist):
+        fail("release output must not be a symlink or filesystem redirection")
     package, version, commit, tree = release_identity(repo, tag, repository)
     metadata_version, _ = workspace_package(repo, cargo, package)
     if metadata_version != version:

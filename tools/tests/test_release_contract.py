@@ -6,7 +6,9 @@ from pathlib import Path
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -93,6 +95,53 @@ class ReleaseContractTests(unittest.TestCase):
         ]:
             with self.subTest(tag=tag), self.assertRaises(contract.ContractError):
                 contract.parse_tag(tag)
+
+    def test_prepare_refuses_to_replace_any_repository_directory_but_dist(self) -> None:
+        for protected_name in [".git", "crates", "release"]:
+            with self.subTest(protected_name=protected_name), tempfile.TemporaryDirectory() as temporary:
+                repo = Path(temporary)
+                protected = repo / protected_name
+                protected.mkdir()
+                sentinel = protected / "must-survive"
+                sentinel.write_bytes(b"preserve me")
+                with self.assertRaises(contract.ContractError):
+                    contract.prepare(
+                        repo=repo,
+                        dist=protected,
+                        tag=TAG,
+                        repository=contract.CANONICAL_REPOSITORY,
+                        cargo="cargo",
+                    )
+                self.assertEqual(sentinel.read_bytes(), b"preserve me")
+
+    def test_workspace_metadata_requires_every_reviewed_sibling_crate(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            repo = Path(temporary)
+            packages = [
+                {
+                    "name": package,
+                    "version": "0.2.0" if package == "itasha-report-core" else "0.1.0",
+                    "manifest_path": str((repo / manifest).resolve()),
+                }
+                for package, manifest in contract.PACKAGE_PATHS.items()
+            ]
+            complete = SimpleNamespace(stdout=json.dumps({"packages": packages}))
+            with mock.patch.object(contract, "run_checked", return_value=complete):
+                version, manifest = contract.workspace_package(
+                    repo, "cargo", "itasha-report-core"
+                )
+            self.assertEqual(version, "0.2.0")
+            self.assertEqual(
+                manifest,
+                (repo / contract.PACKAGE_PATHS["itasha-report-core"]).resolve(),
+            )
+
+            incomplete = SimpleNamespace(
+                stdout=json.dumps({"packages": packages[:-1]})
+            )
+            with mock.patch.object(contract, "run_checked", return_value=incomplete):
+                with self.assertRaises(contract.ContractError):
+                    contract.workspace_package(repo, "cargo", "itasha-report-core")
 
     def test_exact_nonzero_bundle_is_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
