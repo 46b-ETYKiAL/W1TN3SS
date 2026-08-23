@@ -101,8 +101,10 @@ The live PR run also exposed GitHub's Node 20 deprecation warning on the
 previous `actions/checkout` and `actions/cache` pins. Both workflows now use
 the exact signed Node 24 commits for checkout 7.0.1 and cache 6.1.0. The tag
 path likewise uses exact signed Node 24 commits for upload-artifact 7.0.1 and
-download-artifact 8.0.1. The SLSA reusable workflow is updated from a mutable
-version tag to the exact v2.1.0 commit. Hosted Actions remain supporting
+download-artifact 8.0.1. The SLSA reusable workflow uses its exact `v2.1.0`
+semantic release tag because the upstream verifier requires that tag-shaped
+builder identity; its own signed provenance records the resolved builder
+commit. Hosted Actions remain supporting
 evidence for this public repository; they do not replace the app-owned local
 release profile.
 
@@ -330,10 +332,22 @@ Captured results for this branch:
   explicitly and asserts each compiler's release plus commit hash before
   checking. The repository's 1.98 toolchain file therefore cannot turn an MSRV
   job into a false green.
-- the isolated tag build installs cargo-auditable 0.7.5, performs the locked
-  release build through that wrapper, and fails closed unless every staged ELF
-  executable contains the `.dep-v0` section. The separately passing
-  supply-chain job is not treated as proof about another job's binaries.
+- the release path now recognizes that this repository ships a multi-crate SDK,
+  not a workspace-wide binary distribution. A strict package-specific tag is
+  bound to one Cargo manifest version, commit, and tree. The actual consumption
+  contract is Cargo's exact-tag Git dependency, which traverses the repository
+  to find the selected crate and retains its sibling path dependencies. A
+  dependent `cargo package` rehearsal proved this distinction: it failed when
+  Cargo correctly attempted to resolve the unpublished core crate through
+  crates.io. The release therefore creates a deterministic, complete Git source
+  archive rather than bypassing Cargo verification with `--no-verify` or
+  publishing an unusable dependent `.crate`. The archive path inventory and
+  canonical manifest are signed with Sigstore bundles and the required offline
+  Minisign identity, round-tripped through clean artifact storage, and verified
+  again before a draft release can become public. Missing Minisign key custody
+  or the separately reviewed committed public key blocks release. Crates.io
+  publication remains a distinct, irreversible future operation and is not
+  implied by this GitHub release.
 - package metadata, integration instructions, issue/security links, and the
   issue-form example use the canonical `46b-ETYKiAL/W1TN3SS` repository
   identity rather than its historical redirect.

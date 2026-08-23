@@ -177,8 +177,14 @@ is **no vendor LLM / telemetry / SaaS SDK** (AES Clause 5).
 All dependencies are pinned exact in `Cargo.toml`. `age` is pulled with
 `default-features = false` (no `ssh` / `rsa` / `cli-common` surface) so this
 crate stays `#![forbid(unsafe_code)]`-clean. Supply-chain hardening
-(`cargo audit` + `cargo vet` + `cargo auditable`) runs in
-`.github/workflows/release-sign.yml`. The upstream `age` 0.12 / `i18n-embed-fl`
+(`cargo audit` + `cargo vet`) runs in `.github/workflows/release-sign.yml`.
+Releases use the exact package-specific tag form `<crate>-v<version>` and sign
+a deterministic archive of that tag's complete multi-crate Git source plus its
+exact manifest with both Sigstore and Minisign. Keeping the sibling crates in
+the archive matches the documented Cargo Git-dependency channel; a dependent
+`.crate` would instead resolve its path dependency through crates.io, where
+these first-party crates are not published. Releases do not treat an unrelated
+workspace executable as the SDK. The upstream `age` 0.12 / `i18n-embed-fl`
 0.10.1 line replaces abandoned `proc-macro-error2` with maintained
 `proc-macro-error3`, so RUSTSEC-2026-0173 is absent and no ignore is used for
 it. The remaining narrowly scoped audit exceptions belong only to the

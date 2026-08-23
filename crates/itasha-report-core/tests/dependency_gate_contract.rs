@@ -2,8 +2,9 @@
 //!
 //! These assertions keep the hosted mirror aligned with the exact toolchains
 //! and evidence that the app-owned local-gate profile consumes. They also make
-//! sure release artifacts are built with, rather than merely adjacent to,
-//! cargo-auditable.
+//! sure release artifacts are exact multi-crate source archives users can
+//! consume through pinned Git tags rather than unrelated workspace executables
+//! or dependent `.crate` files whose sibling crates do not exist on crates.io.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,32 +49,51 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
     );
 
     let release = read_workspace_file(".github/workflows/release-sign.yml");
-    assert!(
-        release
-            .matches("cargo install cargo-auditable --locked --version 0.7.5")
-            .count()
-            >= 2,
-        "both the supply-chain and isolated release jobs need the pinned tool"
-    );
-    assert!(
-        release
-            .matches("cargo auditable build --release --workspace --locked")
-            .count()
-            >= 2,
-        "both jobs must build from the locked graph with cargo-auditable"
-    );
-    let release_build = release
-        .split_once("  build-and-sign:")
-        .map(|(_, tail)| tail)
-        .expect("release workflow has build-and-sign job");
-    assert!(
-        !release_build.contains("run: cargo build --release --workspace"),
-        "the signed artifacts must not be rebuilt by plain cargo"
-    );
-    assert!(
-        release_build.contains(".dep-v0"),
-        "release staging must fail closed when auditable metadata is absent"
-    );
+    for required in [
+        "tags: [\"itasha-*-v*\"]",
+        "python tools/release_contract.py prepare",
+        "exact multi-crate source archive",
+        "--bundle \"$artifact.sigstore.json\"",
+        "MINISIGN_SECRET_KEY is required",
+        "--certificate-identity \"https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@${GITHUB_REF}\"",
+        "python tools/release_contract.py verify",
+        "needs: [build-and-sign, provenance, verify]",
+    ] {
+        assert!(
+            release.contains(required),
+            "release package contract is missing: {required}"
+        );
+    }
+    for forbidden in [
+        "tags: [\"v*\"]",
+        "cargo auditable build --release --workspace --locked",
+        "certificate-identity-regexp",
+        "skipping the offline minisign anchor",
+    ] {
+        assert!(
+            !release.contains(forbidden),
+            "obsolete or fail-open release behavior remains: {forbidden}"
+        );
+    }
+
+    let release_contract = read_workspace_file("tools/release_contract.py");
+    for required in [
+        "itasha-report-core",
+        "itasha-crash-capture",
+        "itasha-report-transport-tor",
+        "itasha-report-aggregate",
+        "release-manifest.json",
+        "SHA256SUMS",
+        "git status --porcelain",
+        "git archive",
+        "git-source-archive",
+        "source_path_manifest_sha256",
+    ] {
+        assert!(
+            release_contract.contains(required),
+            "release-contract tool is missing: {required}"
+        );
+    }
 
     let evidence = read_workspace_file("docs/dependency-remediation-2026-08-22.md");
     for required in ["275 unique package rows", "279 unique package rows"] {
