@@ -89,6 +89,31 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         );
     }
 
+    let audit_contract = read_workspace_file("tools/audit_policy_contract.py");
+    for required in [
+        "EXPECTED_TOOLCHAIN_RELEASE = \"1.98.0\"",
+        "797e8a9bca276c1c9f9f738d2a20f484fa4eea9d",
+        "88d9e12ae178fab0fb5cc050a94da85685d449ea",
+        "EXPECTED_CRATES_IO_SPARSE_URL = \"https://index.crates.io/\"",
+        "collect_yanked_completion",
+        "complete-no-yanked-lock-rows",
+        "aggregate-tor-target-all",
+    ] {
+        assert!(
+            audit_contract.contains(required),
+            "audit policy contract is missing: {required}"
+        );
+    }
+    assert!(
+        !audit_contract.contains("identity.get(\"remote_head\", commit)"),
+        "missing remote-head evidence must not default to the local commit"
+    );
+    let audit_policy = read_workspace_file(".cargo/audit.toml");
+    assert!(
+        audit_policy.contains("pwd-grp v1.0.2"),
+        "the all-target paste custody row must include the Linux parent"
+    );
+
     let release_contract = read_workspace_file("tools/release_contract.py");
     for required in [
         "itasha-report-core",

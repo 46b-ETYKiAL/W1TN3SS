@@ -14,17 +14,36 @@ policy accepts exactly
 `RUSTSEC-2023-0071`, `RUSTSEC-2024-0436`, and `RUSTSEC-2025-0141`. Gate
 evidence records the resolved repository-relative policy, its SHA-256, the
 exact ignore identity, effective scan settings, scanner/database/lock digests,
-and locked feature-profile graphs. This is not a zero-advisory or zero-risk
-state and is not release, corroboration, or publication approval.
+the Cargo and rustc 1.98.0 release/commit/executable identities at both ends of
+execution, and locked target-all feature-profile graphs. This is not a
+zero-advisory or zero-risk state and is not release, corroboration, or
+publication approval.
 
 A policy-free diagnostic over the same 607-package lock and exact RustSec
 database identity is red: one inherited medium advisory plus two unmaintained
 warnings. The executor requires that exact finding set, then checks package
-versions/checksums and the declared aggregate-Tor/default/core/target-all
-profiles. The `paste` row is bound to all fourteen direct dependents; the
-lock-only `bincode` row is bound to `typed-index-collections 3.5.0`. A stale
-ignore, new finding, changed parent, or profile drift now fails immediately as
-well as at the UTC review-by date. The ignore set did not change.
+versions/checksums and the declared aggregate-Tor/default/core target-all
+unions. The `paste` row is bound to all fifteen cross-platform direct
+dependents, including Linux-only `pwd-grp 1.0.2`; an ambient host graph cannot
+substitute for that union. The lock-only `bincode` row is bound to
+`typed-index-collections 3.5.0`. A stale ignore, new finding, changed parent,
+target/profile drift, or tool replacement now fails immediately as well as at
+the UTC review-by date. The ignore set did not change.
+
+`cargo-audit` 0.22.2 does not expose a positive yanked-lookup completion marker
+in its JSON, so an empty warning object is not accepted as proof. The same
+executor performs a bounded live check against Cargo's canonical crates.io
+sparse index (`https://index.crates.io/`): it requires a fresh, complete,
+validator-bearing HTTP response for the canonical config and every referenced
+crate file, then matches every crates.io `Cargo.lock` name/version/checksum to
+an explicit `yanked = false` index row. Unavailable, stale, corrupt, partial,
+missing, checksum-drifted, or actually-yanked observations all fail closed.
+This follows Cargo's documented registry-index format and sparse-cache
+validation contract:
+<https://doc.rust-lang.org/cargo/reference/registry-index.html>.
+The effective scanner command remains `cargo audit --deny warnings`; the
+positive sparse-index completion is an additional observation in that same
+executor, not a replacement scanner or exception-policy authority.
 
 ## Remediated findings
 
@@ -297,8 +316,10 @@ Landing requires all of the following evidence:
 2. `cargo clippy --all-targets --all-features --locked --offline -- -D warnings`;
 3. `cargo test --all --locked --offline` plus the all-feature and aggregate
    Tor-on/Tor-off variants;
-4. `cargo audit --deny warnings` against a freshly fetched database — must pass
-   with no `spin` warning, no RUSTSEC-2026-0173 warning, and no new ignore;
+4. the repository audit executor against a freshly fetched RustSec database
+   and live canonical crates.io sparse index — must pass with a completed
+   per-lock-row yanked proof, no `spin` warning, no RUSTSEC-2026-0173 warning,
+   and no new ignore;
 5. exact Rust 1.86.0 checks for core/default aggregate and exact Rust 1.90.0
    checks for the Tor transport/aggregate Tor graph;
 6. `cargo vet --locked` with cargo-vet 0.10.0 and no unvetted changed package;
@@ -339,7 +360,10 @@ Captured results for this branch:
   607-package locked graph and passed with `--deny warnings` under exactly the
   three committed exceptions named at the top of this document; the former
   RUSTSEC-2026-0173 ignore is absent. A policy-free scan remains a red
-  diagnostic and must not be reported as the effective repository-root gate;
+  diagnostic and must not be reported as the effective repository-root gate.
+  The executor separately requires positive, fresh crates.io sparse-index
+  completion for every crates.io lock row; cargo-audit's empty warning object
+  alone is never treated as yanked-check success;
 - full locked all-feature workspace tests pass on the migrated graph. The
   exact cargo-vet 0.10.0 locked gate passes with 57 fully audited, 15 partially
   audited, and 531 inherited exemptions. The cryptographic subset also passed

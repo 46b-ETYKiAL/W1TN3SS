@@ -3,8 +3,11 @@
 # The CI supply-chain gate runs `tools/audit_policy_contract.py --execute` from
 # the repository root. That single validator executes both the effective and
 # policy-free scans, binds every control-relevant setting below, and checks the
-# locked dependency graphs. The gate is green only under the exact three
-# bounded exceptions below. That is not a zero-advisory or zero-risk claim.
+# locked target-all dependency graphs. Because cargo-audit 0.22.2 does not
+# expose positive yanked-lookup completion in JSON, the same executor also
+# verifies every crates.io lock row directly against the fresh canonical
+# crates.io sparse index. The gate is green only under the exact three bounded
+# exceptions below. That is not a zero-advisory or zero-risk claim.
 #
 # `# audit-exception: ` JSON rows are the machine-checked custody metadata for
 # the adjacent cargo-audit ignore list. Keeping both in this one file avoids a
@@ -38,15 +41,16 @@ severity_threshold = "none"
 # Removal trigger: drop when the `rsa` crate ships a constant-time fix (tracked
 # upstream) OR when `ssh-key-fork-arti` drops the RSA feature. Re-run on any
 # arti-client bump.
-# audit-exception: {"id":"RUSTSEC-2023-0071","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"aggregate Tor feature graph; rsa 0.9.10 has exactly three direct dependents and is absent from aggregate-default and core-default profiles","rationale":"medium timing advisory has no fixed rsa 0.9 release; W1TN3SS does not request RSA private-key signing or decryption from Arti","evidence":"same-lock policy-free finding plus locked/offline aggregate-tor inverse graph and absence profiles","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when a fixed rsa line is accepted by Arti or Arti removes RSA; any finding, package, checksum, profile, or direct-dependent drift forces re-review","package_name":"rsa","package_version":"0.9.10","package_checksum":"b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d","present_profile":"aggregate-tor","direct_dependents":["ssh-key-fork-arti v0.6.7","tor-key-forge v0.43.0","tor-llcrypto v0.43.0"],"absent_profiles":["aggregate-default","core-default"]}
+# audit-exception: {"id":"RUSTSEC-2023-0071","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"aggregate Tor all-target union; rsa 0.9.10 has exactly three direct dependents and is absent from aggregate-default-target-all and core-default-target-all profiles","rationale":"medium timing advisory has no fixed rsa 0.9 release; W1TN3SS does not request RSA private-key signing or decryption from Arti","evidence":"same-lock policy-free finding plus locked/offline target-all aggregate-tor inverse graph and target-all absence profiles","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when a fixed rsa line is accepted by Arti or Arti removes RSA; any finding, package, checksum, profile, target, or direct-dependent drift forces re-review","package_name":"rsa","package_version":"0.9.10","package_checksum":"b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d","present_profile":"aggregate-tor-target-all","direct_dependents":["ssh-key-fork-arti v0.6.7","tor-key-forge v0.43.0","tor-llcrypto v0.43.0"],"absent_profiles":["aggregate-default-target-all","core-default-target-all"]}
 #
 # RUSTSEC-2024-0436 — `paste` unmaintained (warning, build-time only).
-#   `paste` is a BUILD-TIME proc-macro pulled directly by fourteen crates in the
-#   selected Arti graph: `slotmap-careful` plus thirteen `tor-*` crates. It emits
+#   `paste` is a BUILD-TIME proc-macro pulled directly by fifteen crates in the
+#   all-target Arti union: `pwd-grp`, `slotmap-careful`, and thirteen `tor-*`
+#   crates. It emits
 #   no runtime code into any shipped binary and the advisory reports
 #   "unmaintained", not a memory-safety or confidentiality defect.
 # Removal trigger: drop when the selected Arti graph migrates off `paste`.
-# audit-exception: {"id":"RUSTSEC-2024-0436","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"aggregate Tor feature graph; paste 1.0.15 proc macro has exactly 14 direct dependents (slotmap-careful plus 13 tor-* crates) and is absent from aggregate-default and core-default profiles","rationale":"informational unmaintained warning; exact lock checksum and build-only proc-macro scope are accepted temporarily, without treating build-time code as risk-free","evidence":"same-lock policy-free finding plus locked/offline aggregate-tor inverse graph and absence profiles","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when Arti migrates off paste; any finding, package, checksum, profile, or direct-dependent drift forces re-review","package_name":"paste","package_version":"1.0.15","package_checksum":"57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a","present_profile":"aggregate-tor","direct_dependents":["slotmap-careful v0.7.0","tor-basic-utils v0.43.0","tor-cell v0.43.0","tor-config v0.43.0","tor-dirmgr v0.43.0","tor-error v0.43.0","tor-hscrypto v0.43.0","tor-key-forge v0.43.0","tor-memquota v0.43.0","tor-memquota-cost v0.43.0","tor-netdoc v0.43.0","tor-persist v0.43.0","tor-protover v0.43.0","tor-rtcompat v0.43.0"],"absent_profiles":["aggregate-default","core-default"]}
+# audit-exception: {"id":"RUSTSEC-2024-0436","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"aggregate Tor all-target union; paste 1.0.15 proc macro has exactly 15 direct dependents (pwd-grp, slotmap-careful, and 13 tor-* crates) and is absent from aggregate-default-target-all and core-default-target-all profiles","rationale":"informational unmaintained warning; exact lock checksum and build-only proc-macro scope are accepted temporarily, without treating build-time code as risk-free","evidence":"same-lock policy-free finding plus locked/offline target-all aggregate-tor inverse graph and target-all absence profiles","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when Arti migrates off paste; any finding, package, checksum, profile, target, or direct-dependent drift forces re-review","package_name":"paste","package_version":"1.0.15","package_checksum":"57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a","present_profile":"aggregate-tor-target-all","direct_dependents":["pwd-grp v1.0.2","slotmap-careful v0.7.0","tor-basic-utils v0.43.0","tor-cell v0.43.0","tor-config v0.43.0","tor-dirmgr v0.43.0","tor-error v0.43.0","tor-hscrypto v0.43.0","tor-key-forge v0.43.0","tor-memquota v0.43.0","tor-memquota-cost v0.43.0","tor-netdoc v0.43.0","tor-persist v0.43.0","tor-protover v0.43.0","tor-rtcompat v0.43.0"],"absent_profiles":["aggregate-default-target-all","core-default-target-all"]}
 #
 # RUSTSEC-2025-0141 — `bincode` unmaintained (warning).
 #   `bincode 2.0.1` sits in `Cargo.lock` as a transitive of an Arti-tree crate

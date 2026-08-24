@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
@@ -12,15 +14,33 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 
 POLICY_RELATIVE = Path(".cargo/audit.toml")
 EXCEPTION_PREFIX = "# audit-exception: "
 EXPECTED_DATABASE_URL = "https://github.com/RustSec/advisory-db.git"
+EXPECTED_CRATES_IO_LOCK_SOURCE = (
+    "registry+https://github.com/rust-lang/crates.io-index"
+)
+EXPECTED_CRATES_IO_SPARSE_URL = "https://index.crates.io/"
+EXPECTED_CRATES_IO_CONFIG = {
+    "dl": "https://static.crates.io/crates",
+    "api": "https://crates.io",
+}
 EXPECTED_INFORMATIONAL_WARNINGS = ("unmaintained", "unsound", "notice")
 DATABASE_MAX_AGE_DAYS = 90
+SPARSE_RESPONSE_MAX_AGE = timedelta(hours=24)
+SPARSE_RESPONSE_MAX_BYTES = 8 * 1024 * 1024
+SPARSE_FETCH_ATTEMPTS = 4
+SPARSE_FETCH_WORKERS = 8
+EXPECTED_TOOLCHAIN_RELEASE = "1.98.0"
+EXPECTED_CARGO_COMMIT = "797e8a9bca276c1c9f9f738d2a20f484fa4eea9d"
+EXPECTED_RUSTC_COMMIT = "88d9e12ae178fab0fb5cc050a94da85685d449ea"
 EFFECTIVE_INVOCATION = ("cargo-audit", "audit", "--deny", "warnings", "--json")
 REQUIRED_EXCEPTION_FIELDS = (
     "id",
@@ -55,6 +75,19 @@ class AuditPolicy:
     ignored_advisories: tuple[str, ...]
     exceptions: tuple[dict[str, Any], ...]
     config: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class SparseIndexDocument:
+    """One complete, freshly observed crates.io sparse-index response."""
+
+    url: str
+    body: bytes
+    etag: str | None
+    last_modified: str | None
+    response_date_utc: str
+    age_seconds: int
+    content_length: int
 
 
 def _utc_timestamp(value: str, field: str, advisory_id: str) -> datetime:
@@ -330,9 +363,13 @@ def verify_database_identity(
     if identity.get("origin_url") != EXPECTED_DATABASE_URL:
         raise AuditPolicyContractError("advisory database URL is not canonical")
     commit = identity.get("commit")
-    remote_head = identity.get("remote_head", commit)
+    remote_head = identity.get("remote_head")
     if not isinstance(commit, str) or not HEX_40.fullmatch(commit):
         raise AuditPolicyContractError("advisory database commit is missing or untyped")
+    if not isinstance(remote_head, str) or not HEX_40.fullmatch(remote_head):
+        raise AuditPolicyContractError(
+            "advisory database remote_head is missing or untyped"
+        )
     if remote_head != commit:
         raise AuditPolicyContractError("advisory database HEAD is not fetched origin/HEAD")
     if identity.get("clean") is not True:
@@ -476,8 +513,11 @@ def verify_audit_result(
             "informational_warnings": list(EXPECTED_INFORMATIONAL_WARNINGS),
             "database_fetch": True,
             "database_stale": False,
-            "yanked_enabled": True,
-            "yanked_update_index": True,
+        },
+        "configured_yanked_settings": {
+            "enabled": True,
+            "update_index": True,
+            "completion_inferred_from_scanner_json": False,
         },
         "effective_result": "green-under-committed-exceptions",
         "zero_advisory_or_zero_risk_claim": False,
@@ -506,6 +546,338 @@ def load_lock_packages(lock_path: Path) -> dict[str, dict[str, Any]]:
         key = name if name not in packages else f"{name}@{version}"
         packages[key] = record
     return packages
+
+
+def _crates_io_index_path(package_name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", package_name):
+        raise AuditPolicyContractError(
+            f"Cargo.lock crates.io package name is not index-safe: {package_name!r}"
+        )
+    name = package_name.lower()
+    if len(name) == 1:
+        return f"1/{name}"
+    if len(name) == 2:
+        return f"2/{name}"
+    if len(name) == 3:
+        return f"3/{name[0]}/{name}"
+    return f"{name[:2]}/{name[2:4]}/{name}"
+
+
+def _crates_io_lock_rows(lock_path: Path) -> list[dict[str, str]]:
+    parsed = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    raw_packages = parsed.get("package")
+    if not isinstance(raw_packages, list):
+        raise AuditPolicyContractError("Cargo.lock package rows are missing")
+    rows: list[dict[str, str]] = []
+    for package in raw_packages:
+        if not isinstance(package, dict):
+            raise AuditPolicyContractError("Cargo.lock contains a malformed package row")
+        source = package.get("source")
+        if source != EXPECTED_CRATES_IO_LOCK_SOURCE:
+            continue
+        name = package.get("name")
+        version = package.get("version")
+        checksum = package.get("checksum")
+        if not all(isinstance(value, str) and value for value in (name, version)):
+            raise AuditPolicyContractError("crates.io lock identity is malformed")
+        if not isinstance(checksum, str) or not HEX_64.fullmatch(checksum):
+            raise AuditPolicyContractError(
+                f"crates.io lock checksum is missing for {name} {version}"
+            )
+        rows.append(
+            {
+                "name": name,
+                "version": version,
+                "checksum": checksum,
+                "source": source,
+                "index_path": _crates_io_index_path(name),
+            }
+        )
+    if not rows:
+        raise AuditPolicyContractError("Cargo.lock contains no crates.io packages")
+    rows.sort(key=lambda row: (row["name"].lower(), row["version"], row["checksum"]))
+    identities = [(row["name"], row["version"], row["checksum"]) for row in rows]
+    if len(identities) != len(set(identities)):
+        raise AuditPolicyContractError("Cargo.lock repeats a crates.io package identity")
+    lower_names: dict[str, str] = {}
+    for row in rows:
+        previous = lower_names.setdefault(row["name"].lower(), row["name"])
+        if previous != row["name"]:
+            raise AuditPolicyContractError(
+                "Cargo.lock contains case-colliding crates.io package names"
+            )
+    return rows
+
+
+def _parse_http_date(value: str, field: str) -> datetime:
+    try:
+        parsed = parsedate_to_datetime(value)
+    except (TypeError, ValueError) as error:
+        raise AuditPolicyContractError(f"sparse-index {field} is invalid") from error
+    if parsed.tzinfo is None:
+        raise AuditPolicyContractError(f"sparse-index {field} lacks a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _verify_sparse_document(
+    document: SparseIndexDocument, *, expected_url: str, now: datetime
+) -> None:
+    if document.url != expected_url:
+        raise AuditPolicyContractError("crates.io sparse-index response redirected")
+    if document.content_length != len(document.body):
+        raise AuditPolicyContractError("crates.io sparse-index response is partial")
+    if document.content_length <= 0 or document.content_length > SPARSE_RESPONSE_MAX_BYTES:
+        raise AuditPolicyContractError("crates.io sparse-index response size is invalid")
+    if not document.etag and not document.last_modified:
+        raise AuditPolicyContractError(
+            "crates.io sparse-index response lacks a cache validator"
+        )
+    if not isinstance(document.age_seconds, int) or isinstance(
+        document.age_seconds, bool
+    ) or document.age_seconds < 0:
+        raise AuditPolicyContractError("crates.io sparse-index Age is invalid")
+    response_date = _parse_http_date(document.response_date_utc, "Date")
+    observed_at = now.astimezone(timezone.utc)
+    if response_date > observed_at + timedelta(minutes=5):
+        raise AuditPolicyContractError("crates.io sparse-index response is future-dated")
+    if observed_at - response_date > SPARSE_RESPONSE_MAX_AGE:
+        raise AuditPolicyContractError("crates.io sparse-index response is stale")
+    if timedelta(seconds=document.age_seconds) > SPARSE_RESPONSE_MAX_AGE:
+        raise AuditPolicyContractError("crates.io sparse-index cache age is stale")
+
+
+def _fetch_sparse_document(url: str, now: datetime) -> SparseIndexDocument:
+    request = Request(
+        url,
+        headers={
+            "Accept": "application/json, application/octet-stream",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "User-Agent": "witness-audit-policy-contract/1",
+        },
+        method="GET",
+    )
+    document: SparseIndexDocument | None = None
+    terminal_error: BaseException | None = None
+    for attempt in range(SPARSE_FETCH_ATTEMPTS):
+        try:
+            with urlopen(request, timeout=30) as response:
+                if getattr(response, "status", None) != 200:
+                    raise AuditPolicyContractError(
+                        "crates.io sparse-index request did not return HTTP 200"
+                    )
+                final_url = response.geturl()
+                raw_length = response.headers.get("Content-Length")
+                if raw_length is None or not raw_length.isdecimal():
+                    raise AuditPolicyContractError(
+                        "crates.io sparse-index Content-Length is missing or invalid"
+                    )
+                content_length = int(raw_length)
+                if content_length <= 0 or content_length > SPARSE_RESPONSE_MAX_BYTES:
+                    raise AuditPolicyContractError(
+                        "crates.io sparse-index response size is invalid"
+                    )
+                body = response.read(content_length + 1)
+                age = response.headers.get("Age", "0")
+                if not age.isdecimal():
+                    raise AuditPolicyContractError(
+                        "crates.io sparse-index Age is invalid"
+                    )
+                date = response.headers.get("Date")
+                if not isinstance(date, str) or not date:
+                    raise AuditPolicyContractError(
+                        "crates.io sparse-index Date is missing"
+                    )
+                document = SparseIndexDocument(
+                    url=final_url,
+                    body=body,
+                    etag=response.headers.get("ETag"),
+                    last_modified=response.headers.get("Last-Modified"),
+                    response_date_utc=date,
+                    age_seconds=int(age),
+                    content_length=content_length,
+                )
+            break
+        except HTTPError as error:
+            terminal_error = error
+            if error.code not in {429, 500, 502, 503, 504}:
+                break
+        except (URLError, TimeoutError, OSError) as error:
+            terminal_error = error
+        if attempt + 1 < SPARSE_FETCH_ATTEMPTS:
+            time.sleep(0.25 * (2**attempt))
+    if document is None:
+        raise AuditPolicyContractError(
+            "crates.io sparse-index lookup was unavailable after bounded retries"
+        ) from terminal_error
+    _verify_sparse_document(document, expected_url=url, now=now)
+    return document
+
+
+def _document_evidence(document: SparseIndexDocument) -> dict[str, Any]:
+    return {
+        "url": document.url,
+        "etag": document.etag,
+        "last_modified": document.last_modified,
+        "response_date_utc": _parse_http_date(
+            document.response_date_utc, "Date"
+        ).isoformat().replace("+00:00", "Z"),
+        "age_seconds": document.age_seconds,
+        "content_length": document.content_length,
+        "sha256": hashlib.sha256(document.body).hexdigest(),
+    }
+
+
+def collect_yanked_completion(
+    lock_path: Path,
+    *,
+    fetcher: Any = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Prove a fresh crates.io yanked lookup for every crates.io lock row."""
+
+    observed_at = now or datetime.now(timezone.utc)
+    if observed_at.tzinfo is None:
+        raise AuditPolicyContractError("yanked validation time must be timezone-aware")
+    observed_at = observed_at.astimezone(timezone.utc)
+    active_fetcher = fetcher or _fetch_sparse_document
+
+    config_url = EXPECTED_CRATES_IO_SPARSE_URL + "config.json"
+    config_document = active_fetcher(config_url, observed_at)
+    _verify_sparse_document(config_document, expected_url=config_url, now=observed_at)
+    try:
+        config = json.loads(config_document.body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise AuditPolicyContractError(
+            "crates.io sparse-index config is corrupt"
+        ) from error
+    if config != EXPECTED_CRATES_IO_CONFIG:
+        raise AuditPolicyContractError("crates.io sparse-index config identity drifted")
+
+    rows = _crates_io_lock_rows(lock_path)
+    names = sorted({row["name"] for row in rows}, key=str.lower)
+    documents: dict[str, SparseIndexDocument] = {}
+    with ThreadPoolExecutor(
+        max_workers=min(SPARSE_FETCH_WORKERS, len(names))
+    ) as executor:
+        pending = {
+            executor.submit(
+                active_fetcher,
+                EXPECTED_CRATES_IO_SPARSE_URL + _crates_io_index_path(name),
+                observed_at,
+            ): name
+            for name in names
+        }
+        for future in as_completed(pending):
+            name = pending[future]
+            try:
+                documents[name] = future.result()
+            except AuditPolicyContractError:
+                raise
+            except Exception as error:
+                raise AuditPolicyContractError(
+                    f"crates.io sparse-index lookup failed for {name}"
+                ) from error
+
+    parsed_entries: dict[str, dict[str, dict[str, Any]]] = {}
+    response_evidence: list[dict[str, Any]] = []
+    for name in names:
+        url = EXPECTED_CRATES_IO_SPARSE_URL + _crates_io_index_path(name)
+        document = documents[name]
+        _verify_sparse_document(document, expected_url=url, now=observed_at)
+        versions: dict[str, dict[str, Any]] = {}
+        try:
+            lines = document.body.decode("utf-8").splitlines()
+        except UnicodeDecodeError as error:
+            raise AuditPolicyContractError(
+                f"crates.io sparse-index entry is corrupt for {name}"
+            ) from error
+        if not lines:
+            raise AuditPolicyContractError(
+                f"crates.io sparse-index entry is empty for {name}"
+            )
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as error:
+                raise AuditPolicyContractError(
+                    f"crates.io sparse-index entry is corrupt for {name}"
+                ) from error
+            if not isinstance(entry, dict):
+                raise AuditPolicyContractError(
+                    f"crates.io sparse-index row is malformed for {name}"
+                )
+            entry_name = entry.get("name")
+            version = entry.get("vers")
+            checksum = entry.get("cksum")
+            yanked = entry.get("yanked")
+            if (
+                entry_name != name
+                or not isinstance(version, str)
+                or not version
+                or not isinstance(checksum, str)
+                or not HEX_64.fullmatch(checksum)
+                or not isinstance(yanked, bool)
+            ):
+                raise AuditPolicyContractError(
+                    f"crates.io sparse-index row is malformed for {name}"
+                )
+            if version in versions:
+                raise AuditPolicyContractError(
+                    f"crates.io sparse-index repeats {name} {version}"
+                )
+            versions[version] = {"checksum": checksum, "yanked": yanked}
+        parsed_entries[name] = versions
+        response_evidence.append(
+            {"name": name, "index_path": _crates_io_index_path(name), **_document_evidence(document)}
+        )
+
+    package_evidence: list[dict[str, Any]] = []
+    for row in rows:
+        selected = parsed_entries[row["name"]].get(row["version"])
+        if not isinstance(selected, dict):
+            raise AuditPolicyContractError(
+                f"crates.io sparse-index is missing {row['name']} {row['version']}"
+            )
+        if selected.get("checksum") != row["checksum"]:
+            raise AuditPolicyContractError(
+                f"crates.io sparse-index checksum drifted for {row['name']} {row['version']}"
+            )
+        if selected.get("yanked") is not False:
+            raise AuditPolicyContractError(
+                f"locked crates.io package is yanked: {row['name']} {row['version']}"
+            )
+        package_evidence.append({**row, "yanked": False})
+
+    completion_material = {
+        "source": EXPECTED_CRATES_IO_SPARSE_URL,
+        "packages": package_evidence,
+        "responses": response_evidence,
+    }
+    completion_sha256 = hashlib.sha256(
+        json.dumps(
+            completion_material, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
+    return {
+        "schema_version": 1,
+        "status": "complete-no-yanked-lock-rows",
+        "observed_at_utc": observed_at.isoformat().replace("+00:00", "Z"),
+        "source": {
+            "sparse_index_url": EXPECTED_CRATES_IO_SPARSE_URL,
+            "config": _document_evidence(config_document),
+            "config_identity": EXPECTED_CRATES_IO_CONFIG,
+            "freshness_max_age_seconds": int(
+                SPARSE_RESPONSE_MAX_AGE.total_seconds()
+            ),
+            "package_file_count": len(response_evidence),
+            "package_files": response_evidence,
+        },
+        "locked_crates_io_package_count": len(package_evidence),
+        "completed_lookup_count": len(package_evidence),
+        "packages": package_evidence,
+        "completion_sha256": completion_sha256,
+    }
 
 
 def _policy_free_findings(result: dict[str, Any]) -> dict[str, dict[str, str]]:
@@ -679,6 +1051,86 @@ def _resolve_executable(name: str) -> Path:
     return Path(found).resolve()
 
 
+def _load_toolchain_contract(root: Path) -> dict[str, Any]:
+    relative_path = "rust-toolchain.toml"
+    parsed = tomllib.loads((root / relative_path).read_text(encoding="utf-8"))
+    expected = {
+        "channel": EXPECTED_TOOLCHAIN_RELEASE,
+        "components": ["clippy", "rustfmt"],
+        "profile": "minimal",
+    }
+    if parsed != {"toolchain": expected}:
+        raise AuditPolicyContractError("rust-toolchain.toml drifted from the exact gate")
+    return {
+        "path": relative_path,
+        "git_blob": _committed_blob(root, relative_path),
+        **expected,
+    }
+
+
+def _parse_verbose_tool_output(
+    label: str, output: str, *, expected_commit: str
+) -> dict[str, str]:
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if not lines or not lines[0].startswith(f"{label} {EXPECTED_TOOLCHAIN_RELEASE} "):
+        raise AuditPolicyContractError(
+            f"{label} version is not exactly {EXPECTED_TOOLCHAIN_RELEASE}"
+        )
+    fields: dict[str, str] = {}
+    for line in lines[1:]:
+        if ": " not in line:
+            continue
+        key, value = line.split(": ", 1)
+        if key in fields:
+            raise AuditPolicyContractError(f"{label} version output repeats {key}")
+        fields[key] = value
+    if fields.get("release") != EXPECTED_TOOLCHAIN_RELEASE:
+        raise AuditPolicyContractError(
+            f"{label} release is not exactly {EXPECTED_TOOLCHAIN_RELEASE}"
+        )
+    if fields.get("commit-hash") != expected_commit:
+        raise AuditPolicyContractError(f"{label} commit identity drifted")
+    host = fields.get("host")
+    if not isinstance(host, str) or not host:
+        raise AuditPolicyContractError(f"{label} host identity is missing")
+    return {
+        "version": lines[0],
+        "release": fields["release"],
+        "commit_hash": fields["commit-hash"],
+        "host": host,
+    }
+
+
+def _snapshot_rust_tool(
+    label: str, executable: Path, root: Path, *, expected_commit: str
+) -> dict[str, str]:
+    digest_before = hashlib.sha256(executable.read_bytes()).hexdigest()
+    result = _run([str(executable), "--version", "--verbose"], cwd=root)
+    digest_after = hashlib.sha256(executable.read_bytes()).hexdigest()
+    verify_stable_identity(f"{label} executable during identity check", digest_before, digest_after)
+    return {
+        "path_kind": "resolved-executable",
+        "sha256": digest_before,
+        **_parse_verbose_tool_output(label, result.stdout, expected_commit=expected_commit),
+    }
+
+
+def _snapshot_scanner(scanner: Path, root: Path) -> dict[str, str]:
+    digest_before = hashlib.sha256(scanner.read_bytes()).hexdigest()
+    version = _run([str(scanner), "audit", "--version"], cwd=root).stdout.strip()
+    digest_after = hashlib.sha256(scanner.read_bytes()).hexdigest()
+    verify_stable_identity(
+        "cargo-audit executable during identity check", digest_before, digest_after
+    )
+    if version != "cargo-audit-audit 0.22.2":
+        raise AuditPolicyContractError("cargo-audit version is not exactly 0.22.2")
+    return {
+        "path_kind": "resolved-executable",
+        "version": version,
+        "sha256": digest_before,
+    }
+
+
 def _cargo_home() -> tuple[Path, str]:
     configured = os.environ.get("CARGO_HOME")
     if configured:
@@ -725,8 +1177,7 @@ def _collect_database_identity(
 
 def _collect_source_identity(
     root: Path,
-    scanner: Path,
-    scanner_version: str,
+    scanner_identity: dict[str, str],
     database_path: Path,
     effective_result: dict[str, Any],
 ) -> dict[str, Any]:
@@ -754,10 +1205,7 @@ def _collect_source_identity(
             "git_blob": git_blob,
             "dependency_count": len(lock_packages),
         },
-        "scanner": {
-            "version": scanner_version,
-            "sha256": hashlib.sha256(scanner.read_bytes()).hexdigest(),
-        },
+        "scanner": scanner_identity,
     }
 
 
@@ -782,17 +1230,26 @@ def _parse_package_rows(output: str) -> list[str]:
     return rows
 
 
-def _collect_graphs(root: Path, cargo: Path) -> tuple[dict[str, Any], dict[str, Any]]:
-    common = ["--locked", "--offline", "--prefix", "none", "--format", "{p}"]
+def _collect_graphs(root: Path, cargo: Path) -> dict[str, Any]:
+    common = [
+        "--target",
+        "all",
+        "--locked",
+        "--offline",
+        "--prefix",
+        "none",
+        "--format",
+        "{p}",
+    ]
 
     def cargo_tree(arguments: list[str]) -> list[str]:
         result = _run([str(cargo), "tree", *arguments, *common], cwd=root)
         return _parse_package_rows(result.stdout)
 
     graphs: dict[str, dict[str, list[str]]] = {
-        "aggregate-tor": {},
-        "aggregate-default": {},
-        "core-default": {},
+        "aggregate-tor-target-all": {},
+        "aggregate-default-target-all": {},
+        "core-default-target-all": {},
         "workspace-all-features-target-all": {},
     }
     for package in ("rsa", "paste"):
@@ -809,39 +1266,35 @@ def _collect_graphs(root: Path, cargo: Path) -> tuple[dict[str, Any], dict[str, 
             ]
         )
         if not inverse or inverse[0].split()[0] != package:
-            raise AuditPolicyContractError(f"{package} aggregate-tor graph is missing")
-        graphs["aggregate-tor"][package] = inverse[1:]
+            raise AuditPolicyContractError(
+                f"{package} aggregate-tor-target-all graph is missing"
+            )
+        graphs["aggregate-tor-target-all"][package] = inverse[1:]
 
     aggregate_default = cargo_tree(
         ["-p", "itasha-report-aggregate", "--no-default-features"]
     )
     core_default = cargo_tree(["-p", "itasha-report-core"])
     for package in ("rsa", "paste"):
-        graphs["aggregate-default"][package] = (
+        graphs["aggregate-default-target-all"][package] = (
             [] if not any(row.split()[0] == package for row in aggregate_default) else ["present"]
         )
-        graphs["core-default"][package] = (
+        graphs["core-default-target-all"][package] = (
             [] if not any(row.split()[0] == package for row in core_default) else ["present"]
         )
 
     bincode = cargo_tree(
-        ["-i", "bincode", "--target", "all", "--workspace", "--all-features"]
+        ["-i", "bincode", "--workspace", "--all-features"]
     )
     graphs["workspace-all-features-target-all"]["bincode"] = (
         [] if not bincode else bincode
     )
-    version = _run([str(cargo), "--version", "--verbose"], cwd=root).stdout
-    tool = {
-        "version": version.splitlines()[0],
-        "sha256": hashlib.sha256(cargo.read_bytes()).hexdigest(),
-        "profiles": sorted(graphs),
-        "locked": True,
-        "offline": True,
-    }
-    return graphs, tool
+    return graphs
 
 
-def execute_contract(root: Path, *, cargo_audit: str, cargo: str) -> dict[str, Any]:
+def execute_contract(
+    root: Path, *, cargo_audit: str, cargo: str, rustc: str
+) -> dict[str, Any]:
     policy = load_policy(root)
     policy_blob = _committed_blob(root, POLICY_RELATIVE.as_posix())
     cargo_home, cargo_home_source = _cargo_home()
@@ -852,8 +1305,15 @@ def execute_contract(root: Path, *, cargo_audit: str, cargo: str) -> dict[str, A
 
     scanner = _resolve_executable(cargo_audit)
     cargo_executable = _resolve_executable(cargo)
-    version_result = _run([str(scanner), "audit", "--version"], cwd=root)
-    scanner_version = version_result.stdout.strip()
+    rustc_executable = _resolve_executable(rustc)
+    toolchain = _load_toolchain_contract(root)
+    scanner_identity = _snapshot_scanner(scanner, root)
+    cargo_identity = _snapshot_rust_tool(
+        "cargo", cargo_executable, root, expected_commit=EXPECTED_CARGO_COMMIT
+    )
+    rustc_identity = _snapshot_rust_tool(
+        "rustc", rustc_executable, root, expected_commit=EXPECTED_RUSTC_COMMIT
+    )
     display_invocation = ["cargo-audit", "audit", "--deny", "warnings", "--json"]
     verify_invocation(display_invocation)
     effective = _run(
@@ -866,7 +1326,7 @@ def execute_contract(root: Path, *, cargo_audit: str, cargo: str) -> dict[str, A
 
     database_path = cargo_home / "advisory-db"
     source = _collect_source_identity(
-        root, scanner, scanner_version, database_path, effective_result
+        root, scanner_identity, database_path, effective_result
     )
     effective_evidence = verify_audit_result(policy, effective_result, source)
 
@@ -894,7 +1354,8 @@ def execute_contract(root: Path, *, cargo_audit: str, cargo: str) -> dict[str, A
         raise AuditPolicyContractError("policy-free cargo-audit output is not JSON") from error
 
     lock_packages = load_lock_packages(root / "Cargo.lock")
-    graphs, cargo_identity = _collect_graphs(root, cargo_executable)
+    yanked_completion = collect_yanked_completion(root / "Cargo.lock")
+    graphs = _collect_graphs(root, cargo_executable)
     exception_evidence = verify_exception_evidence(
         policy, policy_free_result, lock_packages, graphs
     )
@@ -913,14 +1374,45 @@ def execute_contract(root: Path, *, cargo_audit: str, cargo: str) -> dict[str, A
         ),
     )
     final_lock = _collect_source_identity(
-        root, scanner, scanner_version, database_path, effective_result
+        root, scanner_identity, database_path, effective_result
     )["lockfile"]
     verify_stable_identity("Cargo.lock", source["lockfile"], final_lock)
+    verify_stable_identity(
+        "cargo-audit executable",
+        scanner_identity,
+        _snapshot_scanner(scanner, root),
+    )
+    verify_stable_identity(
+        "Cargo executable",
+        cargo_identity,
+        _snapshot_rust_tool(
+            "cargo", cargo_executable, root, expected_commit=EXPECTED_CARGO_COMMIT
+        ),
+    )
+    verify_stable_identity(
+        "rustc executable",
+        rustc_identity,
+        _snapshot_rust_tool(
+            "rustc", rustc_executable, root, expected_commit=EXPECTED_RUSTC_COMMIT
+        ),
+    )
     effective_evidence["configuration_resolution"] = configuration
     effective_evidence["policy_git_blob"] = policy_blob
     effective_evidence["invocation"] = display_invocation
     effective_evidence["policy_free"] = exception_evidence
-    effective_evidence["graph_tool"] = cargo_identity
+    effective_evidence["yanked"] = yanked_completion
+    effective_evidence["toolchain"] = {
+        **toolchain,
+        "cargo": cargo_identity,
+        "rustc": rustc_identity,
+    }
+    effective_evidence["graph_tool"] = {
+        **cargo_identity,
+        "profiles": sorted(graphs),
+        "target": "all",
+        "locked": True,
+        "offline": True,
+    }
     effective_evidence["database"]["same_source_policy_free"] = True
     effective_evidence["lockfile"]["same_lock_policy_free"] = True
     return effective_evidence
@@ -936,6 +1428,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--execute", action="store_true", required=True)
     parser.add_argument("--cargo-audit", default="cargo-audit")
     parser.add_argument("--cargo", default="cargo")
+    parser.add_argument("--rustc", default="rustc")
     return parser
 
 
@@ -944,7 +1437,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = resolve_repository_root(Path.cwd())
         evidence = execute_contract(
-            root, cargo_audit=args.cargo_audit, cargo=args.cargo
+            root, cargo_audit=args.cargo_audit, cargo=args.cargo, rustc=args.rustc
         )
     except (AuditPolicyContractError, OSError, tomllib.TOMLDecodeError) as error:
         print(f"audit-policy-contract: {error}", file=sys.stderr)

@@ -138,11 +138,26 @@ class HostedAuthorityBoundaryTests(unittest.TestCase):
 
     def test_audit_workflow_binds_root_and_records_resolved_policy(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
+        executor = (ROOT / "tools" / "audit_policy_contract.py").read_text(
+            encoding="utf-8"
+        )
         self.assertIn("working-directory: ${{ github.workspace }}", workflow)
         self.assertIn("tools/audit_policy_contract.py", workflow)
         self.assertIn("PYTHONDONTWRITEBYTECODE: \"1\"", workflow)
         self.assertNotIn("--audit-json", workflow)
         self.assertIn("--execute", workflow)
+        for required in (
+            'EXPECTED_TOOLCHAIN_RELEASE = "1.98.0"',
+            "797e8a9bca276c1c9f9f738d2a20f484fa4eea9d",
+            "88d9e12ae178fab0fb5cc050a94da85685d449ea",
+            'EXPECTED_CRATES_IO_SPARSE_URL = "https://index.crates.io/"',
+            '"--target",\n        "all"',
+            "_snapshot_scanner(scanner, root)",
+            "complete-no-yanked-lock-rows",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, executor)
+        self.assertNotIn('identity.get("remote_head", commit)', executor)
 
     def test_audit_exceptions_have_machine_checked_custody(self) -> None:
         records = audit_exception_records()

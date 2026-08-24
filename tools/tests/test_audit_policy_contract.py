@@ -4,13 +4,23 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from tools.audit_policy_contract import (
     AuditPolicyContractError,
+    EXPECTED_CARGO_COMMIT,
+    EXPECTED_CRATES_IO_CONFIG,
+    EXPECTED_CRATES_IO_LOCK_SOURCE,
+    EXPECTED_CRATES_IO_SPARSE_URL,
     EXPECTED_DATABASE_URL,
     EXPECTED_INFORMATIONAL_WARNINGS,
+    EXPECTED_RUSTC_COMMIT,
+    SparseIndexDocument,
+    collect_yanked_completion,
+    execute_contract,
     load_lock_packages,
     load_policy,
     resolve_configuration,
@@ -75,6 +85,7 @@ def passing_source_identity() -> dict[str, object]:
             "path_kind": "cargo-home-default",
             "origin_url": EXPECTED_DATABASE_URL,
             "commit": "b" * 40,
+            "remote_head": "b" * 40,
             "commit_time_utc": "2026-08-21T06:28:40Z",
             "clean": True,
             "advisory_count": 1225,
@@ -86,6 +97,7 @@ def passing_source_identity() -> dict[str, object]:
             "dependency_count": 607,
         },
         "scanner": {
+            "path_kind": "resolved-executable",
             "version": "cargo-audit-audit 0.22.2",
             "sha256": "d" * 64,
         },
@@ -121,13 +133,14 @@ def policy_free_result() -> dict[str, object]:
 
 def passing_graphs() -> dict[str, dict[str, list[str]]]:
     return {
-        "aggregate-tor": {
+        "aggregate-tor-target-all": {
             "rsa": [
                 "ssh-key-fork-arti v0.6.7",
                 "tor-key-forge v0.43.0",
                 "tor-llcrypto v0.43.0",
             ],
             "paste": [
+                "pwd-grp v1.0.2",
                 "slotmap-careful v0.7.0",
                 "tor-basic-utils v0.43.0",
                 "tor-cell v0.43.0",
@@ -144,10 +157,93 @@ def passing_graphs() -> dict[str, dict[str, list[str]]]:
                 "tor-rtcompat v0.43.0",
             ],
         },
-        "aggregate-default": {"rsa": [], "paste": []},
-        "core-default": {"rsa": [], "paste": []},
+        "aggregate-default-target-all": {"rsa": [], "paste": []},
+        "core-default-target-all": {"rsa": [], "paste": []},
         "workspace-all-features-target-all": {"bincode": []},
     }
+
+
+SPARSE_NOW = datetime(2026, 8, 23, 12, 0, tzinfo=timezone.utc)
+SPARSE_DATE = "Sun, 23 Aug 2026 12:00:00 GMT"
+SPARSE_CHECKSUM = "a" * 64
+
+
+def sparse_document(
+    url: str,
+    body: bytes,
+    *,
+    date: str = SPARSE_DATE,
+    content_length: int | None = None,
+) -> SparseIndexDocument:
+    return SparseIndexDocument(
+        url=url,
+        body=body,
+        etag='"fixture-etag"',
+        last_modified=None,
+        response_date_utc=date,
+        age_seconds=0,
+        content_length=len(body) if content_length is None else content_length,
+    )
+
+
+def sparse_index_body(*, version: str = "1.2.3", yanked: bool = False) -> bytes:
+    return (
+        json.dumps(
+            {
+                "name": "demo",
+                "vers": version,
+                "deps": [],
+                "cksum": SPARSE_CHECKSUM,
+                "features": {},
+                "yanked": yanked,
+            },
+            separators=(",", ":"),
+        )
+        + "\n"
+    ).encode("utf-8")
+
+
+def write_sparse_lock(path: Path) -> None:
+    path.write_text(
+        "\n".join(
+            [
+                "version = 4",
+                "",
+                "[[package]]",
+                'name = "demo"',
+                'version = "1.2.3"',
+                f'source = "{EXPECTED_CRATES_IO_LOCK_SOURCE}"',
+                f'checksum = "{SPARSE_CHECKSUM}"',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+
+def sparse_fetcher(
+    index_document: SparseIndexDocument,
+    *,
+    config_document: SparseIndexDocument | None = None,
+    unavailable: bool = False,
+):
+    config_url = EXPECTED_CRATES_IO_SPARSE_URL + "config.json"
+    entry_url = EXPECTED_CRATES_IO_SPARSE_URL + "de/mo/demo"
+    config_body = json.dumps(EXPECTED_CRATES_IO_CONFIG).encode("utf-8")
+    documents = {
+        config_url: config_document or sparse_document(config_url, config_body),
+        entry_url: index_document,
+    }
+
+    def fetch(url: str, now: datetime) -> SparseIndexDocument:
+        self_now = now  # keep the injected completion time load-bearing in fixtures
+        if self_now != SPARSE_NOW:
+            raise AssertionError("fixture received an unexpected completion time")
+        if unavailable and url == entry_url:
+            raise AuditPolicyContractError("fixture lookup unavailable")
+        return documents[url]
+
+    return fetch
 
 
 class AuditPolicyContractTests(unittest.TestCase):
@@ -263,6 +359,118 @@ class AuditPolicyContractTests(unittest.TestCase):
                 ):
                     verify_stable_identity(label, {"before": 1}, {"after": 2})
 
+    def test_executor_rejects_scanner_and_cargo_replacement_during_run(self) -> None:
+        cargo_output = "\n".join(
+            [
+                "cargo 1.98.0 (797e8a9bc 2026-08-05)",
+                "release: 1.98.0",
+                f"commit-hash: {EXPECTED_CARGO_COMMIT}",
+                "host: x86_64-unknown-linux-gnu",
+            ]
+        )
+        rustc_output = "\n".join(
+            [
+                "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+                "release: 1.98.0",
+                f"commit-hash: {EXPECTED_RUSTC_COMMIT}",
+                "host: x86_64-unknown-linux-gnu",
+            ]
+        )
+
+        def run_scenario(replaced: str) -> None:
+            with tempfile.TemporaryDirectory() as directory:
+                temporary = Path(directory)
+                scanner = temporary / "cargo-audit-fixture"
+                cargo = temporary / "cargo-fixture"
+                rustc = temporary / "rustc-fixture"
+                for executable in (scanner, cargo, rustc):
+                    executable.write_bytes(b"initial-executable")
+                source_calls = 0
+
+                def fake_run(command, *, cwd, expected_codes=(0,)):
+                    del cwd, expected_codes
+                    executable_name = Path(command[0]).name
+                    if executable_name == scanner.name and command[1:] == [
+                        "audit",
+                        "--version",
+                    ]:
+                        output = "cargo-audit-audit 0.22.2\n"
+                    elif executable_name == cargo.name and command[1:] == [
+                        "--version",
+                        "--verbose",
+                    ]:
+                        output = cargo_output
+                    elif executable_name == rustc.name and command[1:] == [
+                        "--version",
+                        "--verbose",
+                    ]:
+                        output = rustc_output
+                    elif executable_name == scanner.name and "--db" in command:
+                        output = json.dumps(policy_free_result())
+                    elif executable_name == scanner.name:
+                        output = json.dumps(passing_audit_result(list(EXPECTED_IGNORES)))
+                    else:
+                        raise AssertionError(f"unexpected fixture command: {command}")
+                    return subprocess.CompletedProcess(command, 0, output, "")
+
+                def fake_source(root, scanner_identity, database_path, result):
+                    nonlocal source_calls
+                    del root, database_path, result
+                    source_calls += 1
+                    if replaced == "scanner" and source_calls == 1:
+                        scanner.write_bytes(b"replaced-scanner")
+                    source = passing_source_identity()
+                    source["scanner"] = scanner_identity
+                    return source
+
+                def fake_graphs(root, cargo_path):
+                    del root, cargo_path
+                    if replaced == "cargo":
+                        cargo.write_bytes(b"replaced-cargo")
+                    return passing_graphs()
+
+                with (
+                    patch("tools.audit_policy_contract._run", side_effect=fake_run),
+                    patch(
+                        "tools.audit_policy_contract._collect_source_identity",
+                        side_effect=fake_source,
+                    ),
+                    patch(
+                        "tools.audit_policy_contract._collect_database_identity",
+                        return_value=passing_source_identity()["database"],
+                    ),
+                    patch(
+                        "tools.audit_policy_contract._collect_graphs",
+                        side_effect=fake_graphs,
+                    ),
+                    patch(
+                        "tools.audit_policy_contract.collect_yanked_completion",
+                        return_value={"status": "fixture-complete"},
+                    ),
+                    patch(
+                        "tools.audit_policy_contract._cargo_home",
+                        return_value=(temporary, "fixture"),
+                    ),
+                    patch(
+                        "tools.audit_policy_contract._committed_blob",
+                        return_value="e" * 40,
+                    ),
+                    patch("tools.audit_policy_contract.verify_control_environment"),
+                    self.assertRaisesRegex(
+                        AuditPolicyContractError, "changed during gate execution"
+                    ),
+                ):
+                    execute_contract(
+                        ROOT,
+                        cargo_audit=str(scanner),
+                        cargo=str(cargo),
+                        rustc=str(rustc),
+                    )
+
+        for replaced in ("scanner", "cargo"):
+            with self.subTest(replaced=replaced):
+                run_scenario(replaced)
+
     def test_database_identity_is_typed_fresh_clean_and_canonical(self) -> None:
         identity = passing_source_identity()["database"]
         now = datetime(2026, 8, 23, tzinfo=timezone.utc)
@@ -272,6 +480,13 @@ class AuditPolicyContractTests(unittest.TestCase):
             "url": {**identity, "origin_url": "https://invalid.test/db"},
             "dirty": {**identity, "clean": False},
             "missing-commit": {**identity, "commit": None},
+            "missing-remote-head": {
+                key: value for key, value in identity.items() if key != "remote_head"
+            },
+            "null-remote-head": {**identity, "remote_head": None},
+            "boolean-remote-head": {**identity, "remote_head": True},
+            "malformed-remote-head": {**identity, "remote_head": "not-a-commit"},
+            "mismatched-remote-head": {**identity, "remote_head": "c" * 40},
             "stale": {
                 **identity,
                 "commit_time_utc": (now - timedelta(days=91)).isoformat(),
@@ -309,7 +524,7 @@ class AuditPolicyContractTests(unittest.TestCase):
         )
         self.assertEqual(evidence["finding_ids"], list(EXPECTED_IGNORES))
         self.assertEqual(
-            len(evidence["packages"]["paste"]["direct_dependents"]), 14
+            len(evidence["packages"]["paste"]["direct_dependents"]), 15
         )
 
         hostile_cases: dict[str, tuple[dict[str, object], dict, dict]] = {}
@@ -335,14 +550,44 @@ class AuditPolicyContractTests(unittest.TestCase):
             policy_free_result(), wrong_checksum, passing_graphs()
         )
         new_dependent = passing_graphs()
-        new_dependent["aggregate-tor"]["paste"].append("new-parent v1.0.0")
+        new_dependent["aggregate-tor-target-all"]["paste"].append(
+            "new-parent v1.0.0"
+        )
         hostile_cases["new-direct-dependent"] = (
             policy_free_result(), lock_packages, new_dependent
         )
         wrong_profile = passing_graphs()
-        wrong_profile["aggregate-default"]["paste"] = ["paste v1.0.15"]
+        wrong_profile["aggregate-default-target-all"]["paste"] = ["paste v1.0.15"]
         hostile_cases["profile"] = (
             policy_free_result(), lock_packages, wrong_profile
+        )
+        windows_host_only = passing_graphs()
+        windows_host_only["aggregate-tor"] = windows_host_only.pop(
+            "aggregate-tor-target-all"
+        )
+        hostile_cases["ambient-windows-host-graph"] = (
+            policy_free_result(), lock_packages, windows_host_only
+        )
+        linux_host_only = passing_graphs()
+        linux_host_only["aggregate-tor-linux"] = linux_host_only.pop(
+            "aggregate-tor-target-all"
+        )
+        hostile_cases["explicit-linux-is-not-all-target-union"] = (
+            policy_free_result(), lock_packages, linux_host_only
+        )
+        missing_linux_parent = passing_graphs()
+        missing_linux_parent["aggregate-tor-target-all"]["paste"].remove(
+            "pwd-grp v1.0.2"
+        )
+        hostile_cases["all-target-missing-pwd-grp"] = (
+            policy_free_result(), lock_packages, missing_linux_parent
+        )
+        wrong_lock_parent = deepcopy(lock_packages)
+        for package in wrong_lock_parent.values():
+            if package["name"] == "typed-index-collections":
+                package["dependencies"] = []
+        hostile_cases["bincode-lock-parent"] = (
+            policy_free_result(), wrong_lock_parent, passing_graphs()
         )
 
         for name, (audit_result, packages, graphs) in hostile_cases.items():
@@ -350,6 +595,83 @@ class AuditPolicyContractTests(unittest.TestCase):
                 with self.assertRaises(AuditPolicyContractError):
                     verify_exception_evidence(
                         policy, audit_result, packages, graphs
+                    )
+
+    def test_yanked_completion_covers_every_exact_crates_io_lock_row(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "Cargo.lock"
+            write_sparse_lock(lock_path)
+            entry_url = EXPECTED_CRATES_IO_SPARSE_URL + "de/mo/demo"
+            evidence = collect_yanked_completion(
+                lock_path,
+                fetcher=sparse_fetcher(
+                    sparse_document(entry_url, sparse_index_body())
+                ),
+                now=SPARSE_NOW,
+            )
+        self.assertEqual(evidence["status"], "complete-no-yanked-lock-rows")
+        self.assertEqual(evidence["locked_crates_io_package_count"], 1)
+        self.assertEqual(evidence["completed_lookup_count"], 1)
+        self.assertEqual(
+            evidence["packages"],
+            [
+                {
+                    "name": "demo",
+                    "version": "1.2.3",
+                    "checksum": SPARSE_CHECKSUM,
+                    "source": EXPECTED_CRATES_IO_LOCK_SOURCE,
+                    "index_path": "de/mo/demo",
+                    "yanked": False,
+                }
+            ],
+        )
+
+    def test_yanked_completion_rejects_every_unproven_or_yanked_shape(self) -> None:
+        entry_url = EXPECTED_CRATES_IO_SPARSE_URL + "de/mo/demo"
+        config_url = EXPECTED_CRATES_IO_SPARSE_URL + "config.json"
+        fresh = sparse_document(entry_url, sparse_index_body())
+        stale = sparse_document(
+            entry_url,
+            sparse_index_body(),
+            date="Fri, 21 Aug 2026 11:59:59 GMT",
+        )
+        corrupt = sparse_document(entry_url, b"{not-json}\n")
+        missing = sparse_document(entry_url, sparse_index_body(version="9.9.9"))
+        partial = sparse_document(
+            entry_url,
+            sparse_index_body(),
+            content_length=len(sparse_index_body()) + 1,
+        )
+        yanked = sparse_document(entry_url, sparse_index_body(yanked=True))
+        wrong_checksum_body = sparse_index_body().replace(
+            SPARSE_CHECKSUM.encode("ascii"), b"b" * 64
+        )
+        wrong_checksum = sparse_document(entry_url, wrong_checksum_body)
+        missing_yanked_body = sparse_index_body().replace(b',"yanked":false', b"")
+        missing_yanked = sparse_document(entry_url, missing_yanked_body)
+        corrupt_config = sparse_document(config_url, b"{not-json}")
+        hostile_fetchers = {
+            "unavailable-package-lookup": sparse_fetcher(fresh, unavailable=True),
+            "stale-index-response": sparse_fetcher(stale),
+            "corrupt-index-entry": sparse_fetcher(corrupt),
+            "missing-locked-version": sparse_fetcher(missing),
+            "partial-download": sparse_fetcher(partial),
+            "actually-yanked-locked-version": sparse_fetcher(yanked),
+            "missing-yanked-state": sparse_fetcher(missing_yanked),
+            "checksum-mismatch": sparse_fetcher(wrong_checksum),
+            "corrupt-index-config": sparse_fetcher(
+                fresh, config_document=corrupt_config
+            ),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / "Cargo.lock"
+            write_sparse_lock(lock_path)
+            for name, fetcher in hostile_fetchers.items():
+                with self.subTest(name=name), self.assertRaises(
+                    AuditPolicyContractError
+                ):
+                    collect_yanked_completion(
+                        lock_path, fetcher=fetcher, now=SPARSE_NOW
                     )
 
     def test_exception_custody_fails_closed_at_review_by(self) -> None:

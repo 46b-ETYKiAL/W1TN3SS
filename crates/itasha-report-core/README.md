@@ -196,7 +196,10 @@ the signing, authorization, publication-broker, and repository-policy
 controls. The effective repository-root dependency gate is green only under
 the exact three committed exceptions in `.cargo/audit.toml`; its executor
 records the full effective settings, same-lock policy-free findings,
-database/lock/scanner digests, and feature-profile dependency graphs. This is not a zero-advisory
+database/lock/scanner digests, start/end Cargo and rustc identities, target-all
+feature-profile dependency graphs, and a fresh canonical crates.io sparse-index
+lookup for every crates.io lock row. Empty cargo-audit warnings alone are not
+accepted as proof that yanked checking completed. This is not a zero-advisory
 or zero-risk state, does not authorize publication, and does not weaken the
 separate Route blockers.
 
