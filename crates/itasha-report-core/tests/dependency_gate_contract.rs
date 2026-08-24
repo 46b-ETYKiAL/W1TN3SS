@@ -58,8 +58,8 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         "--certificate-identity \"https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-sign.yml@${GITHUB_REF}\"",
         "python tools/release_contract.py verify-corroboration",
         "working-directory: ${{ github.workspace }}",
-        "cargo audit --deny warnings --json",
-        "python3 tools/audit_policy_contract.py",
+        "python3 tools/audit_policy_contract.py --execute",
+        "PYTHONDONTWRITEBYTECODE: \"1\"",
         "source-corroboration-only",
         "corroborative evidence, not a release",
     ] {

@@ -1,2 +1,4 @@
 /target
 /.s4f3-data
+__pycache__/
+*.py[cod]

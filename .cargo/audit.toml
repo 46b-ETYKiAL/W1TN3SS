@@ -1,10 +1,10 @@
 # cargo-audit configuration for the W1TN3SS client workspace (plan-740 T5.2).
 #
-# The CI supply-chain gate runs `cargo audit --deny warnings --json` from the
-# repository root and then binds the scanner's resolved ignore identity to this
-# file with `tools/audit_policy_contract.py`. The gate is green only under the
-# exact three bounded exceptions below. That is not a zero-advisory or
-# zero-risk claim.
+# The CI supply-chain gate runs `tools/audit_policy_contract.py --execute` from
+# the repository root. That single validator executes both the effective and
+# policy-free scans, binds every control-relevant setting below, and checks the
+# locked dependency graphs. The gate is green only under the exact three
+# bounded exceptions below. That is not a zero-advisory or zero-risk claim.
 #
 # `# audit-exception: ` JSON rows are the machine-checked custody metadata for
 # the adjacent cargo-audit ignore list. Keeping both in this one file avoids a
@@ -12,6 +12,8 @@
 # fail the policy contract before an exception can silently become permanent.
 
 [advisories]
+informational_warnings = ["unmaintained", "unsound", "notice"]
+severity_threshold = "none"
 # ---------------------------------------------------------------------------
 # The three advisories below enter through the embedded Arti dependency and
 # lockfile surface pulled by the opt-in `itasha-report-transport-tor` crate.
@@ -36,14 +38,15 @@
 # Removal trigger: drop when the `rsa` crate ships a constant-time fix (tracked
 # upstream) OR when `ssh-key-fork-arti` drops the RSA feature. Re-run on any
 # arti-client bump.
-# audit-exception: {"id":"RUSTSEC-2023-0071","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"optional Tor all-feature graph; rsa 0.9.10 through ssh-key-fork-arti 0.6.7, tor-key-forge 0.43.0, and tor-llcrypto 0.43.0; absent from itasha-report-core","rationale":"medium timing advisory has no fixed rsa 0.9 release; W1TN3SS does not request RSA private-key signing or decryption from Arti","evidence":"cargo tree -i rsa --workspace --all-features --locked --offline plus focused Tor feature contracts","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when a fixed rsa line is accepted by Arti or Arti removes RSA; any arti-client or ssh-key-fork-arti change forces re-review"}
+# audit-exception: {"id":"RUSTSEC-2023-0071","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"aggregate Tor feature graph; rsa 0.9.10 has exactly three direct dependents and is absent from aggregate-default and core-default profiles","rationale":"medium timing advisory has no fixed rsa 0.9 release; W1TN3SS does not request RSA private-key signing or decryption from Arti","evidence":"same-lock policy-free finding plus locked/offline aggregate-tor inverse graph and absence profiles","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when a fixed rsa line is accepted by Arti or Arti removes RSA; any finding, package, checksum, profile, or direct-dependent drift forces re-review","package_name":"rsa","package_version":"0.9.10","package_checksum":"b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d","present_profile":"aggregate-tor","direct_dependents":["ssh-key-fork-arti v0.6.7","tor-key-forge v0.43.0","tor-llcrypto v0.43.0"],"absent_profiles":["aggregate-default","core-default"]}
 #
 # RUSTSEC-2024-0436 — `paste` unmaintained (warning, build-time only).
-#   `paste` is a BUILD-TIME proc-macro pulled by `slotmap-careful` (an Arti
-#   dependency). It emits no runtime code into any shipped binary and there is no
-#   security defect — only an "unmaintained" status with no fixed version.
-# Removal trigger: drop when `slotmap-careful` / Arti migrate off `paste`.
-# audit-exception: {"id":"RUSTSEC-2024-0436","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"optional Tor all-feature graph; paste 1.0.15 proc macro through slotmap-careful 0.7.0","rationale":"informational unmaintained warning; exact lock checksum and build-only proc-macro scope are accepted temporarily, without treating build-time code as risk-free","evidence":"cargo tree -i paste --workspace --all-features --locked --offline and locked package checksum","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when slotmap-careful or Arti migrates off paste; any slotmap-careful or Arti change forces re-review"}
+#   `paste` is a BUILD-TIME proc-macro pulled directly by fourteen crates in the
+#   selected Arti graph: `slotmap-careful` plus thirteen `tor-*` crates. It emits
+#   no runtime code into any shipped binary and the advisory reports
+#   "unmaintained", not a memory-safety or confidentiality defect.
+# Removal trigger: drop when the selected Arti graph migrates off `paste`.
+# audit-exception: {"id":"RUSTSEC-2024-0436","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"aggregate Tor feature graph; paste 1.0.15 proc macro has exactly 14 direct dependents (slotmap-careful plus 13 tor-* crates) and is absent from aggregate-default and core-default profiles","rationale":"informational unmaintained warning; exact lock checksum and build-only proc-macro scope are accepted temporarily, without treating build-time code as risk-free","evidence":"same-lock policy-free finding plus locked/offline aggregate-tor inverse graph and absence profiles","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when Arti migrates off paste; any finding, package, checksum, profile, or direct-dependent drift forces re-review","package_name":"paste","package_version":"1.0.15","package_checksum":"57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a","present_profile":"aggregate-tor","direct_dependents":["slotmap-careful v0.7.0","tor-basic-utils v0.43.0","tor-cell v0.43.0","tor-config v0.43.0","tor-dirmgr v0.43.0","tor-error v0.43.0","tor-hscrypto v0.43.0","tor-key-forge v0.43.0","tor-memquota v0.43.0","tor-memquota-cost v0.43.0","tor-netdoc v0.43.0","tor-persist v0.43.0","tor-protover v0.43.0","tor-rtcompat v0.43.0"],"absent_profiles":["aggregate-default","core-default"]}
 #
 # RUSTSEC-2025-0141 — `bincode` unmaintained (warning).
 #   `bincode 2.0.1` sits in `Cargo.lock` as a transitive of an Arti-tree crate
@@ -52,9 +55,28 @@
 #   is "unmaintained"-class, not a vulnerability.
 # Removal trigger: drop when the lock no longer carries `bincode`, or upstream
 # adopts a maintained successor. Re-run on any arti-client bump.
-# audit-exception: {"id":"RUSTSEC-2025-0141","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"lock-only optional serialization dependency of typed-index-collections 3.5.0; absent from resolved default, all-feature, and target-all workspace graphs","rationale":"informational unmaintained warning with no selected build-graph exposure; exact offline lock regeneration retained it and caused unrelated dependency churn, so this batch does not hand-edit the lock","evidence":"cargo tree -i bincode --target all --workspace --all-features --locked --offline prints nothing; cargo generate-lockfile --offline retained bincode and changed 794 lockfile lines","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when typed-index-collections drops bincode or a bounded lock update prunes it without unrelated churn; any typed-index-collections or Arti change forces re-review"}
+# audit-exception: {"id":"RUSTSEC-2025-0141","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"lock-only dependency row of typed-index-collections 3.5.0; absent from the workspace all-features target-all resolved graph","rationale":"informational unmaintained warning with no selected build-graph exposure; exact offline lock regeneration retained it and caused unrelated dependency churn, so this batch does not hand-edit the lock","evidence":"same-lock policy-free finding, exact Cargo.lock package/checksum/parent row, and locked/offline workspace all-features target-all inverse graph","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when typed-index-collections drops bincode or a bounded lock update prunes it without unrelated churn; any finding, package, checksum, profile, or lock-parent drift forces re-review","package_name":"bincode","package_version":"2.0.1","package_checksum":"36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740","present_profile":"lock-only","direct_dependents":[],"absent_profiles":["workspace-all-features-target-all"],"lock_parents":["typed-index-collections v3.5.0"]}
 ignore = [
     "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",
     "RUSTSEC-2025-0141",
 ]
+
+[database]
+url = "https://github.com/RustSec/advisory-db.git"
+fetch = true
+stale = false
+
+[output]
+deny = ["warnings"]
+format = "json"
+quiet = false
+show_tree = true
+
+[target]
+arch = []
+os = []
+
+[yanked]
+enabled = true
+update_index = true

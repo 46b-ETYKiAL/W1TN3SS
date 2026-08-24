@@ -139,8 +139,10 @@ class HostedAuthorityBoundaryTests(unittest.TestCase):
     def test_audit_workflow_binds_root_and_records_resolved_policy(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("working-directory: ${{ github.workspace }}", workflow)
-        self.assertIn("cargo audit --deny warnings --json", workflow)
         self.assertIn("tools/audit_policy_contract.py", workflow)
+        self.assertIn("PYTHONDONTWRITEBYTECODE: \"1\"", workflow)
+        self.assertNotIn("--audit-json", workflow)
+        self.assertIn("--execute", workflow)
 
     def test_audit_exceptions_have_machine_checked_custody(self) -> None:
         records = audit_exception_records()
@@ -167,7 +169,13 @@ class HostedAuthorityBoundaryTests(unittest.TestCase):
     def test_ci_names_python_suite_for_its_corroboration_target(self) -> None:
         workflow = CI_WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("source-corroboration contract tests", workflow)
+        self.assertIn("PYTHONDONTWRITEBYTECODE: \"1\"", workflow)
         self.assertNotIn("package-release contract tests", workflow)
+
+    def test_python_bytecode_is_ignored_as_defense_in_depth(self) -> None:
+        ignored = (ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("__pycache__/", ignored)
+        self.assertIn("*.py[cod]", ignored)
 
 
 if __name__ == "__main__":

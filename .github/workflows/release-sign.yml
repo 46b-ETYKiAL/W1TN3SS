@@ -18,6 +18,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
 concurrency:
   group: source-corroboration-${{ github.ref }}
   cancel-in-progress: false
@@ -48,9 +51,8 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           set -euo pipefail
-          cargo audit --deny warnings --json > cargo-audit.json
-          python3 tools/audit_policy_contract.py \
-            --audit-json cargo-audit.json | tee audit-policy-evidence.json
+          python3 tools/audit_policy_contract.py --execute \
+            | tee "$RUNNER_TEMP/audit-policy-evidence.json"
 
       - name: Enforce the committed cargo-vet policy
         run: |

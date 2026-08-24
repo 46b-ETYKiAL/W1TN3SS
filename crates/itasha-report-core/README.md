@@ -194,8 +194,9 @@ not authorize publication. Publication remains blocked until Route Task
 17.20, Task 17.23, Task 17.21, and Task 17.17 provide and independently accept
 the signing, authorization, publication-broker, and repository-policy
 controls. The effective repository-root dependency gate is green only under
-the exact three committed exceptions in `.cargo/audit.toml`; its evidence
-records that policy and those ignore identities. This is not a zero-advisory
+the exact three committed exceptions in `.cargo/audit.toml`; its executor
+records the full effective settings, same-lock policy-free findings,
+database/lock/scanner digests, and feature-profile dependency graphs. This is not a zero-advisory
 or zero-risk state, does not authorize publication, and does not weaken the
 separate Route blockers.
 

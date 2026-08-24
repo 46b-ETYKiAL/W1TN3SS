@@ -8,19 +8,23 @@ change consent, reporting, crash capture, aggregation, encryption, or Tor
 transmission code.
 
 Effective repository-root dependency gate: **GREEN UNDER THREE COMMITTED
-EXCEPTIONS**. `cargo audit --deny warnings` resolves `.cargo/audit.toml` and
-exits successfully only because its committed policy accepts exactly
+EXCEPTIONS**. `tools/audit_policy_contract.py --execute` resolves the full
+`.cargo/audit.toml` contract and exits successfully only because its committed
+policy accepts exactly
 `RUSTSEC-2023-0071`, `RUSTSEC-2024-0436`, and `RUSTSEC-2025-0141`. Gate
-evidence records the resolved repository-relative policy, its SHA-256, and the
-exact ignore identity. This is not a zero-advisory or zero-risk state and is
-not release, corroboration, or publication approval.
+evidence records the resolved repository-relative policy, its SHA-256, the
+exact ignore identity, effective scan settings, scanner/database/lock digests,
+and locked feature-profile graphs. This is not a zero-advisory or zero-risk
+state and is not release, corroboration, or publication approval.
 
-A policy-free diagnostic over the same 607-package lock and cached 1,225-item
-RustSec source is red: one inherited medium advisory plus two unmaintained
-warnings. That diagnostic is useful for exception review, but it is not the
-effective hosted gate because it bypasses the committed repository policy.
-The ignore set did not change in this claim-correction batch; its existing
-exceptions are now owner-bound and fail closed at their UTC review-by dates.
+A policy-free diagnostic over the same 607-package lock and exact RustSec
+database identity is red: one inherited medium advisory plus two unmaintained
+warnings. The executor requires that exact finding set, then checks package
+versions/checksums and the declared aggregate-Tor/default/core/target-all
+profiles. The `paste` row is bound to all fourteen direct dependents; the
+lock-only `bincode` row is bound to `typed-index-collections 3.5.0`. A stale
+ignore, new finding, changed parent, or profile drift now fails immediately as
+well as at the UTC review-by date. The ignore set did not change.
 
 ## Remediated findings
 
