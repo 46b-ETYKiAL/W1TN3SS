@@ -9,11 +9,11 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-# NOT workspace-inherited (1.78): `arti-client =0.43.0` declares
-# `rust-version = "1.89"` / `edition = "2024"` (verified from crates.io version
-# metadata 2026-06-30), so the embedded-Tor transport cannot build below 1.89.
-# The workspace 1.78 would under-claim and break a 1.78–1.88 build.
-rust-version = "1.89"
+# NOT workspace-inherited (1.86): `arti-client =0.43.0` declares Rust 1.89,
+# but the selected production graph includes `typed-index-collections =3.5.0`,
+# which declares Rust 1.90. The locked Tor graph is checked on exactly 1.90.0;
+# claiming Arti's lower direct floor would understate the build requirement.
+rust-version = "1.90"
 
 # Exact-pinned production dependencies (see dependency-management.md).
 # rationale:

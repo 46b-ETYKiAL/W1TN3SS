@@ -168,7 +168,7 @@ is **no vendor LLM / telemetry / SaaS SDK** (AES Clause 5).
 | `serde` / `serde_json` | Config + envelope (de)serialization | none |
 | `rand` (pinned `=0.8.6`) | OS CSPRNG behind the ephemeral, **unlinkable** per-report nonce | none (local entropy) |
 | `ureq` (rustls, pure-Rust) | The single hardened HTTP transport | a self-hosted endpoint the **host** configures |
-| `age` (X25519, pure-safe-Rust, `default-features = false`) | E2E-encrypt the scrubbed payload to a developer public key | none (local crypto; the developer private key is out-of-band) |
+| `age` 0.12 (X25519, pure Rust, `default-features = false`) | E2E-encrypt the scrubbed payload to a developer public key | none (local crypto; the developer private key is out-of-band) |
 | `webbrowser` | Launch the user's browser for the GitHub Issue-Form | none (hands off to the user's browser) |
 | `directories` | Platform-aware home / config-dir detection | none |
 | `proptest` (dev-only) | Sanitizer property tests | none |
@@ -176,9 +176,35 @@ is **no vendor LLM / telemetry / SaaS SDK** (AES Clause 5).
 
 All dependencies are pinned exact in `Cargo.toml`. `age` is pulled with
 `default-features = false` (no `ssh` / `rsa` / `cli-common` surface) so this
-crate stays `#![forbid(unsafe_code)]`-clean. Supply-chain hardening
-(`cargo audit` + `cargo vet` + `cargo auditable`) runs in
-`.github/workflows/release-sign.yml`; the one documented `cargo audit` ignore
-(`.cargo/audit.toml`, RUSTSEC-2026-0173) is a build-time-only unmaintained
-advisory on `age`'s localization proc-macro with no runtime exposure and no
-available fix.
+crate stays `#![forbid(unsafe_code)]`-clean. The tag-triggered
+`.github/workflows/release-sign.yml` runs the fail-closed supply-chain checks
+and creates source corroboration only. For an exact package-specific tag of
+the form `<crate>-v<version>`, it builds a deterministic archive of the
+complete multi-crate Git source plus its manifest and attaches keyless Cosign
+and SLSA hosted-builder records. That five-day hosted evidence is not a
+release, does not carry an offline author signature, and cannot publish.
+
+Keeping the sibling crates in the archive matches the documented Cargo
+Git-dependency channel; a dependent `.crate` would instead resolve its path
+dependency through crates.io, where these first-party crates are not
+published. The source subject does not substitute an unrelated workspace
+executable for the SDK. The future `verify-release-bundle` command can verify
+locally Minisign-signed archive and manifest bytes, but byte verification does
+not authorize publication. Publication remains blocked until Route Task
+17.20, Task 17.23, Task 17.21, and Task 17.17 provide and independently accept
+the signing, authorization, publication-broker, and repository-policy
+controls. The effective repository-root dependency gate is green only under
+the exact three committed exceptions in `.cargo/audit.toml`; its executor
+records the full effective settings, same-lock policy-free findings,
+database/lock/scanner digests, start/end Cargo and rustc identities, target-all
+feature-profile dependency graphs, and a fresh canonical crates.io sparse-index
+lookup for every crates.io lock row. Empty cargo-audit warnings alone are not
+accepted as proof that yanked checking completed. This is not a zero-advisory
+or zero-risk state, does not authorize publication, and does not weaken the
+separate Route blockers.
+
+The upstream `age` 0.12 / `i18n-embed-fl`
+0.10.1 line replaces abandoned `proc-macro-error2` with maintained
+`proc-macro-error3`, so RUSTSEC-2026-0173 is absent and no ignore is used for
+it. The remaining narrowly scoped audit exceptions belong only to the
+opt-in Arti transport graph and are documented in `.cargo/audit.toml`.

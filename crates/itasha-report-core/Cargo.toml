@@ -11,6 +11,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+# Effective/default MSRV: Rust 1.86. CI checks this package with the exact
+# 1.86.0 toolchain; the selected ICU 2.2 / idna-adapter graph is the floor.
 
 # Exact-pinned production dependencies (see dependency-management.md).
 # rationale: serde/serde_json — config + envelope serialization; ureq — the
@@ -25,12 +27,12 @@ rust-version.workspace = true
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.150"
 ureq = "=3.2.1"
-webbrowser = "=1.1.0"
+webbrowser = "=1.2.2"
 directories = "=6.0.0"
 # Default features only: X25519 recipients/identities are built in and pure
 # safe-Rust (no `ssh`/`rsa`/`cli-common` feature pulled — keeps the surface
 # minimal + `#![forbid(unsafe_code)]`-clean for this crate).
-age = { version = "=0.11.3", default-features = false }
+age = { version = "=0.12.0", default-features = false }
 # rand — the CSPRNG behind the ephemeral, UNLINKABLE per-report nonce
 # (anonymity hardening #1, gap D-2). `rand::rng().fill_bytes` draws from the OS
 # CSPRNG, so the nonce carries NO time component and NO monotonic counter — two
@@ -48,4 +50,4 @@ proptest = "=1.8.0"
 # The E2E integration contract generates a fresh test keypair in-process via
 # `age` (the same crate the production code seals with) and reads the secret
 # string back through `age::secrecy::ExposeSecret`. No secret key is committed.
-age = { version = "=0.11.3", default-features = false }
+age = { version = "=0.12.0", default-features = false }

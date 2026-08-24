@@ -24,7 +24,7 @@ dependency-pinning rule). Never track a branch.
 
 ```toml
 [dependencies]
-itasha-report-core = { git = "https://github.com/46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS", tag = "itasha-report-core-v0.2.0" }
+itasha-report-core = { git = "https://github.com/46b-ETYKiAL/W1TN3SS", tag = "itasha-report-core-v0.2.0" }
 ```
 
 Add a `cargo-vet` entry for this first-party git dependency. An SDK change cannot
@@ -182,8 +182,10 @@ the separate `itasha-report-transport-tor` crate: `TorOnionTransport` is an
 `IngestBackend` that POSTs the same Sentry envelope over an embedded Arti
 (pure-Rust Tor) v3 onion, so the server never learns the client IP. It lives in
 its own crate so the Arti dependency tree never touches the base crate.
-**MSRV note:** this crate requires rustc **1.89** (Arti), higher than the base
-crate's floor.
+**MSRV note:** the base core and default aggregate crates require rustc **1.86**.
+This Tor transport requires rustc **1.90** because the selected Arti graph
+includes `typed-index-collections` 3.5.0 at that floor; crash capture requires
+rustc **1.88**. Each higher-floor crate declares its own `rust-version`.
 
 ```rust
 use itasha_report_transport_tor::{TorOnionTransport, TorTransportConfig};

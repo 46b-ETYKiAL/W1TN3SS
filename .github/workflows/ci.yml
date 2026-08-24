@@ -27,6 +27,9 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -40,18 +43,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain (stable + rustfmt + clippy)
-        # SHA-pinned (dtolnay/rust-toolchain master); the channel is selected by
-        # the `toolchain:` input, not the ref, so the SHA can be immutable.
+      - name: Install exact current Rust toolchain + rustfmt + clippy
+        # SHA-pinned action and exact tested compiler; neither authority floats.
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: stable
+          toolchain: 1.98.0
           components: rustfmt, clippy
 
       - name: Cache cargo registry + git + build
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -65,10 +67,119 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy (lint gate, warnings = errors)
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
 
       - name: cargo test (workspace suite, locked)
         run: cargo test --all --locked
+
+      - name: source-corroboration contract tests (including future verifier)
+        run: python3 -m unittest discover -s tools/tests -p 'test_*.py' -v
+
+  # ---------------------------------------------------------------------------
+  # msrv: prove the declared default-graph floor with the exact Rust release.
+  # Higher-floor optional crates have their own explicit rust-version values:
+  # crash capture is 1.88 and the Tor transport is 1.90.
+  # ---------------------------------------------------------------------------
+  msrv:
+    name: MSRV 1.86.0 (core / aggregate default)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install exact MSRV toolchain
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.86.0
+
+      - name: Assert exact MSRV compiler identity
+        run: |
+          set -euo pipefail
+          rustc +1.86.0 --version --verbose | tee rustc-msrv-1.86.txt
+          grep -Fxq 'release: 1.86.0' rustc-msrv-1.86.txt
+          grep -Fxq 'commit-hash: 05f9846f893b09a1be1fc8560e33fc3c815cfecb' rustc-msrv-1.86.txt
+
+      - name: Check core at the declared MSRV
+        run: cargo +1.86.0 check -p itasha-report-core --locked
+
+      - name: Check aggregate default graph at the declared MSRV
+        run: cargo +1.86.0 check -p itasha-report-aggregate --no-default-features --locked
+
+  # ---------------------------------------------------------------------------
+  # tor-msrv: prove the selected optional Tor graph's effective floor. Arti
+  # itself declares 1.89, but the locked typed-index-collections 3.5.0
+  # production dependency raises the selected graph to Rust 1.90.
+  # ---------------------------------------------------------------------------
+  tor-msrv:
+    name: Tor transport MSRV 1.90.0
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install exact Tor MSRV toolchain
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.90.0
+
+      - name: Assert exact Tor MSRV compiler identity
+        run: |
+          set -euo pipefail
+          rustc +1.90.0 --version --verbose | tee rustc-msrv-1.90.txt
+          grep -Fxq 'release: 1.90.0' rustc-msrv-1.90.txt
+          grep -Fxq 'commit-hash: 1159e78c4747b02ef996e55082b704c09b970588' rustc-msrv-1.90.txt
+
+      - name: Check Tor transport at the effective MSRV
+        run: cargo +1.90.0 check -p itasha-report-transport-tor --locked
+
+      - name: Check aggregate Tor graph at the effective MSRV
+        run: cargo +1.90.0 check -p itasha-report-aggregate --features tor --locked
+
+  # ---------------------------------------------------------------------------
+  # platform-dependency-graphs: webbrowser 1.2.2 changes its macOS and Android
+  # dependency surfaces. Resolve both package-scoped graphs, intersect them
+  # with explicit-target metadata, and assert the exact source-aware identity
+  # sets. This is resolver evidence, not an Android compile/runtime claim.
+  # ---------------------------------------------------------------------------
+  platform-dependency-graphs:
+    name: macOS / Android dependency graphs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.98.0
+
+      - name: Resolve and assert macOS graph
+        run: python3 tools/dependency_graph_oracle.py --target aarch64-apple-darwin
+
+      - name: Resolve and assert Android graph
+        run: python3 tools/dependency_graph_oracle.py --target aarch64-linux-android
+
+  # ---------------------------------------------------------------------------
+  # macos-check: compile the changed macOS AppKit path on a real macOS runner.
+  # Android remains graph-validated above until a separately pinned NDK lane is
+  # available; the workflow deliberately does not call that resolver proof a
+  # compile or runtime pass.
+  # ---------------------------------------------------------------------------
+  macos-check:
+    name: macOS aarch64 compile check
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain + macOS target
+        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
+        with:
+          toolchain: 1.98.0
+          targets: aarch64-apple-darwin
+
+      - name: Compile-check core macOS dependency path
+        run: cargo check -p itasha-report-core --target aarch64-apple-darwin --locked
 
   # ---------------------------------------------------------------------------
   # coverage: line-coverage floor. cargo-llvm-cov over the workspace must clear
@@ -83,13 +194,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install Rust toolchain (stable + llvm-tools)
-        # SHA-pinned (dtolnay/rust-toolchain master); channel via `toolchain:`.
+      - name: Install exact current Rust toolchain + llvm-tools
+        # SHA-pinned action and exact tested compiler; neither authority floats.
         uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master 2026-06-30
         with:
-          toolchain: stable
+          toolchain: 1.98.0
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov + cargo-nextest
@@ -98,7 +209,7 @@ jobs:
           tool: cargo-llvm-cov,cargo-nextest
 
       - name: Cache cargo registry + git + build
-        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -135,7 +246,7 @@ jobs:
       GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
     steps:
       - name: Checkout (full history for full-repo scan)
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -151,5 +262,5 @@ jobs:
           install -m 0755 gitleaks /usr/local/bin/gitleaks
           gitleaks version
 
-      - name: gitleaks detect (full repo + history)
-        run: gitleaks detect --source . --redact --verbose --exit-code 1
+      - name: gitleaks git (full repo + history)
+        run: gitleaks git . --redact --verbose --exit-code 1

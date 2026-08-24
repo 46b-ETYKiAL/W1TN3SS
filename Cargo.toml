@@ -12,5 +12,9 @@ members = [
 version = "0.0.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/46b-ETYKiAL/Itasha.Corp_S4F3-W1TN3SS"
-rust-version = "1.78"
+repository = "https://github.com/46b-ETYKiAL/W1TN3SS"
+# The default core + aggregate graph is checked on this exact toolchain in CI.
+# `webbrowser =1.2.2` selects the ICU 2.2 / idna-adapter graph, whose highest
+# declared floor is Rust 1.86. Optional Tor and crash-capture crates declare
+# their higher package-specific floors below.
+rust-version = "1.86"
