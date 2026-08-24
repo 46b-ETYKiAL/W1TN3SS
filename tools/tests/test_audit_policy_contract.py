@@ -19,6 +19,8 @@ from tools.audit_policy_contract import (
     EXPECTED_INFORMATIONAL_WARNINGS,
     EXPECTED_RUSTC_COMMIT,
     SparseIndexDocument,
+    _collect_graphs,
+    _parse_package_rows,
     collect_yanked_completion,
     execute_contract,
     load_lock_packages,
@@ -35,6 +37,7 @@ from tools.audit_policy_contract import (
 
 
 ROOT = Path(__file__).resolve().parents[2]
+EVALUATION_NOW = datetime(2026, 8, 23, 12, 0, tzinfo=timezone.utc)
 EXPECTED_IGNORES = (
     "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",
@@ -163,7 +166,7 @@ def passing_graphs() -> dict[str, dict[str, list[str]]]:
     }
 
 
-SPARSE_NOW = datetime(2026, 8, 23, 12, 0, tzinfo=timezone.utc)
+SPARSE_NOW = EVALUATION_NOW
 SPARSE_DATE = "Sun, 23 Aug 2026 12:00:00 GMT"
 SPARSE_CHECKSUM = "a" * 64
 
@@ -297,10 +300,10 @@ class AuditPolicyContractTests(unittest.TestCase):
                     original.replace(old, new, 1), encoding="utf-8"
                 )
                 with self.assertRaises(AuditPolicyContractError):
-                    load_policy(root)
+                    load_policy(root, now=EVALUATION_NOW)
 
     def test_runtime_settings_reject_all_hostile_reductions(self) -> None:
-        policy = load_policy(ROOT)
+        policy = load_policy(ROOT, now=EVALUATION_NOW)
         source = passing_source_identity()
         mutations = {
             "severity": ("settings", "severity", "critical"),
@@ -315,7 +318,9 @@ class AuditPolicyContractTests(unittest.TestCase):
                 hostile = passing_audit_result(list(EXPECTED_IGNORES))
                 hostile[section][key] = value  # type: ignore[index]
                 with self.assertRaises(AuditPolicyContractError):
-                    verify_audit_result(policy, hostile, source)
+                    verify_audit_result(
+                        policy, hostile, source, now=EVALUATION_NOW
+                    )
 
     def test_invocation_is_fixed_and_cannot_override_policy(self) -> None:
         exact = ["cargo-audit", "audit", "--deny", "warnings", "--json"]
@@ -358,6 +363,76 @@ class AuditPolicyContractTests(unittest.TestCase):
                     AuditPolicyContractError, "changed during gate execution"
                 ):
                     verify_stable_identity(label, {"before": 1}, {"after": 2})
+
+    def test_cargo_tree_parser_is_total_nonempty_and_semantic(self) -> None:
+        parsed = _parse_package_rows(
+            "root v1.0.0 (/host/path)\n"
+            "dependency v2.0.0\n"
+            "dependency v2.0.0 (*)\n"
+        )
+        self.assertEqual(parsed.discovered_row_count, 3)
+        self.assertEqual(parsed.parsed_row_count, 3)
+        self.assertEqual(
+            parsed.semantic_identities,
+            ("dependency v2.0.0", "root v1.0.0"),
+        )
+        self.assertRegex(parsed.semantic_sha256, r"^[0-9a-f]{64}$")
+
+        for hostile in ("", "\n", "root v1.0.0\nunparsed diagnostic row\n"):
+            with self.subTest(hostile=hostile), self.assertRaises(
+                AuditPolicyContractError
+            ):
+                _parse_package_rows(hostile)
+
+    def test_graph_collection_uses_full_nonempty_absence_profiles(self) -> None:
+        def fake_run(command, *, cwd, expected_codes=(0,)):
+            del cwd, expected_codes
+            if "-i" in command:
+                package_name = command[command.index("-i") + 1]
+                output = (
+                    f"{package_name} v1.0.0\n"
+                    f"{package_name}-parent v2.0.0\n"
+                )
+            elif "itasha-report-aggregate" in command:
+                output = "itasha-report-aggregate v0.1.0\nsafe v1.0.0\n"
+            elif "itasha-report-core" in command:
+                output = "itasha-report-core v0.2.0\nsafe v1.0.0\n"
+            else:
+                self.assertIn("--workspace", command)
+                self.assertIn("--all-features", command)
+                self.assertNotIn("-i", command)
+                output = "itasha-report-core v0.2.0\nsafe v1.0.0\n"
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        with patch("tools.audit_policy_contract._run", side_effect=fake_run):
+            graphs, observations = _collect_graphs(ROOT, Path("cargo"))
+
+        self.assertEqual(
+            graphs["workspace-all-features-target-all"]["bincode"], []
+        )
+        self.assertEqual(len(observations), 5)
+        for evidence in observations.values():
+            self.assertEqual(evidence["target_scope"], "all")
+            self.assertGreater(evidence["discovered_row_count"], 0)
+            self.assertEqual(
+                evidence["discovered_row_count"], evidence["parsed_row_count"]
+            )
+            self.assertGreater(evidence["selected_semantic_identity_count"], 0)
+            self.assertRegex(
+                evidence["selected_semantic_sha256"], r"^[0-9a-f]{64}$"
+            )
+
+        def empty_workspace(command, *, cwd, expected_codes=(0,)):
+            result = fake_run(command, cwd=cwd, expected_codes=expected_codes)
+            if "--workspace" in command:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            return result
+
+        with (
+            patch("tools.audit_policy_contract._run", side_effect=empty_workspace),
+            self.assertRaisesRegex(AuditPolicyContractError, "output is empty"),
+        ):
+            _collect_graphs(ROOT, Path("cargo"))
 
     def test_executor_rejects_scanner_and_cargo_replacement_during_run(self) -> None:
         cargo_output = "\n".join(
@@ -427,7 +502,7 @@ class AuditPolicyContractTests(unittest.TestCase):
                     del root, cargo_path
                     if replaced == "cargo":
                         cargo.write_bytes(b"replaced-cargo")
-                    return passing_graphs()
+                    return passing_graphs(), {"fixture": {"target_scope": "all"}}
 
                 with (
                     patch("tools.audit_policy_contract._run", side_effect=fake_run),
@@ -465,6 +540,7 @@ class AuditPolicyContractTests(unittest.TestCase):
                         cargo_audit=str(scanner),
                         cargo=str(cargo),
                         rustc=str(rustc),
+                        evaluation_time=EVALUATION_NOW,
                     )
 
         for replaced in ("scanner", "cargo"):
@@ -497,16 +573,36 @@ class AuditPolicyContractTests(unittest.TestCase):
                 with self.assertRaises(AuditPolicyContractError):
                     verify_database_identity(candidate, now=now)
 
+        commit_time = datetime.fromisoformat(
+            identity["commit_time_utc"].replace("Z", "+00:00")  # type: ignore[union-attr]
+        )
+        verify_database_identity(identity, now=commit_time - timedelta(minutes=5))
+        verify_database_identity(identity, now=commit_time + timedelta(days=90))
+        for hostile_time in (
+            commit_time - timedelta(minutes=5, seconds=1),
+            commit_time + timedelta(days=90, seconds=1),
+        ):
+            with self.subTest(hostile_time=hostile_time), self.assertRaises(
+                AuditPolicyContractError
+            ):
+                verify_database_identity(identity, now=hostile_time)
+
     def test_effective_result_binds_exact_policy_and_source_identities(self) -> None:
-        policy = load_policy(ROOT)
+        policy = load_policy(ROOT, now=EVALUATION_NOW)
         source = passing_source_identity()
         evidence = verify_audit_result(
-            policy, passing_audit_result(list(EXPECTED_IGNORES)), source
+            policy,
+            passing_audit_result(list(EXPECTED_IGNORES)),
+            source,
+            now=EVALUATION_NOW,
         )
         self.assertEqual(evidence["resolved_policy"], ".cargo/audit.toml")
         self.assertEqual(evidence["ignored_advisories"], list(EXPECTED_IGNORES))
         self.assertEqual(evidence["database"]["commit"], "b" * 40)
         self.assertEqual(evidence["lockfile"]["sha256"], "a" * 64)
+        self.assertEqual(
+            evidence["evaluation_time_utc"], "2026-08-23T12:00:00Z"
+        )
         self.assertEqual(
             evidence["effective_result"], "green-under-committed-exceptions"
         )
@@ -514,7 +610,7 @@ class AuditPolicyContractTests(unittest.TestCase):
         self.assertNotIn(str(ROOT), json.dumps(evidence))
 
     def test_policy_free_findings_and_all_graph_profiles_are_exact(self) -> None:
-        policy = load_policy(ROOT)
+        policy = load_policy(ROOT, now=EVALUATION_NOW)
         lock_packages = load_lock_packages(ROOT / "Cargo.lock")
         evidence = verify_exception_evidence(
             policy,
@@ -675,8 +771,16 @@ class AuditPolicyContractTests(unittest.TestCase):
                     )
 
     def test_exception_custody_fails_closed_at_review_by(self) -> None:
+        load_policy(
+            ROOT,
+            now=datetime(2026, 9, 19, 23, 59, 59, 999999, tzinfo=timezone.utc),
+        )
         with self.assertRaisesRegex(AuditPolicyContractError, "requires review by"):
             load_policy(ROOT, now=datetime(2026, 9, 20, tzinfo=timezone.utc))
+        with self.assertRaisesRegex(
+            AuditPolicyContractError, "trusted evaluation time"
+        ):
+            load_policy(ROOT, now=datetime(2026, 8, 23))
 
 
 if __name__ == "__main__":

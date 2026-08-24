@@ -37,8 +37,8 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         "commit-hash: 1159e78c4747b02ef996e55082b704c09b970588",
         "cargo +1.90.0 check -p itasha-report-transport-tor --locked",
         "cargo +1.90.0 check -p itasha-report-aggregate --features tor --locked",
-        "test \"$macos_rows\" -eq 275",
-        "test \"$android_rows\" -eq 279",
+        "python3 tools/dependency_graph_oracle.py --target aarch64-apple-darwin",
+        "python3 tools/dependency_graph_oracle.py --target aarch64-linux-android",
         "gitleaks git . --redact --verbose --exit-code 1",
     ] {
         assert!(ci.contains(required), "CI gate is missing: {required}");
@@ -47,6 +47,41 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         !ci.contains("gitleaks detect"),
         "the deprecated gitleaks detect command must not return"
     );
+    for forbidden in [
+        "macos_rows",
+        "android_rows",
+        "sort -u",
+        "wc -l",
+        "test \"$macos_rows\"",
+        "test \"$android_rows\"",
+    ] {
+        assert!(
+            !ci.contains(forbidden),
+            "raw cargo-tree display rows must not be CI authority: {forbidden}"
+        );
+    }
+
+    let dependency_graph_oracle = read_workspace_file("tools/dependency_graph_oracle.py");
+    for required in [
+        "EXPECTED_CARGO_RELEASE = \"1.98.0\"",
+        "EXPECTED_CARGO_COMMIT = \"797e8a9bca276c1c9f9f738d2a20f484fa4eea9d\"",
+        "PACKAGE = \"itasha-report-core\"",
+        "aarch64-apple-darwin",
+        "count=209",
+        "497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4",
+        "aarch64-linux-android",
+        "count=213",
+        "81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e",
+        "--filter-platform",
+        "--no-default-features",
+        "--locked",
+        "resolve.nodes",
+    ] {
+        assert!(
+            dependency_graph_oracle.contains(required),
+            "canonical dependency-graph oracle is missing: {required}"
+        );
+    }
 
     let release = read_workspace_file(".github/workflows/release-sign.yml");
     for required in [
@@ -135,7 +170,12 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
     }
 
     let evidence = read_workspace_file("docs/dependency-remediation-2026-08-22.md");
-    for required in ["275 unique package rows", "279 unique package rows"] {
+    for required in [
+        "209 canonical package identities",
+        "213 canonical package identities",
+        "497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4",
+        "81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e",
+    ] {
         assert!(
             evidence.contains(required),
             "evidence is missing: {required}"
@@ -144,6 +184,8 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
     for stale in [
         "245 unique package rows",
         "250 unique package rows",
+        "275 unique package rows",
+        "279 unique package rows",
         "6 full audits, 3 delta audits, 588",
     ] {
         assert!(

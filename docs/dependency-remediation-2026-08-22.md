@@ -181,16 +181,42 @@ checkouts.
 Locked target resolution was exercised locally for the changed platform
 surfaces:
 
-- macOS aarch64: 275 unique package rows, exactly `objc2-app-kit` 0.3.2 and
-  no Android `jni` row;
-- Android aarch64: 279 unique package rows, exactly `jni`/`jni-macros` 0.22.4,
-  `simd_cesu8` 1.2.0, and `simdutf8` 0.1.5, with no AppKit row.
+- macOS aarch64: 209 canonical package identities, exact set SHA-256
+  `497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4`,
+  exactly `objc2-app-kit` 0.3.2, and no Android `jni`
+  package;
+- Android aarch64: 213 canonical package identities, exact set SHA-256
+  `81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e`,
+  exactly `jni`/`jni-macros` 0.22.4, `simd_cesu8`
+  1.2.0, and `simdutf8` 0.1.5, with no AppKit package.
+
+The platform oracle does not count rendered `cargo tree` lines. Those lines
+repeat packages with a `(*)` display marker and include dependencies selected
+for the machine running Cargo, so a Windows baseline is not portable to a
+Linux runner. `tools/dependency_graph_oracle.py` instead intersects the
+package-scoped tree with `resolve.nodes` from Cargo metadata filtered for the
+explicit target (the metadata `packages` inventory is not treated as filtered
+authority), maps the result to source-aware package identities, collapses
+repeated edges, and checks both the exact count and an exact set digest. The
+oracle binds Cargo 1.98.0 and its exact commit, package root, target, locked
+resolution, format version, and no-default-features scope. Host-only packages
+are therefore removed by construction while any target-set change still fails
+the gate.
 
 The CI workflow repeats those non-vacuous graph assertions and adds a real
 `aarch64-apple-darwin` `cargo check` on a macOS runner. That hosted macOS check
 was not executed on this Windows author machine. Android is intentionally
 resolver-validated only in this batch: no pinned NDK lane is present, so this
 evidence does not claim an Android native compile or runtime pass.
+
+The separate audit-exception graph proof is also fail-closed. Every Cargo-tree
+invocation must produce nonempty output that parses in full; the executor
+records discovered, parsed, and selected semantic identities and digests under
+the explicit target-all scope. Negative package-absence evidence comes from a
+complete positive graph, never an empty inverse query. One frozen,
+timezone-aware evaluation instant is injected through policy expiry, database
+freshness, sparse-index freshness, and final revalidation so clock drift cannot
+change the decision within one gate.
 
 ## Upstream release-blocker closure
 
@@ -249,18 +275,16 @@ skip-as-pass fallback):
     },
     {
       "id": "static.target-graph-macos-aarch64",
-      "tool": "cargo",
-      "version": "1.98.0",
-      "argv": ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-apple-darwin", "--locked", "--offline", "--prefix", "none", "--format", "{p}"],
-      "observations": {"unique_rows": 275, "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_prefix": ["jni v"]},
+      "tool": "python",
+      "argv": ["python", "tools/dependency_graph_oracle.py", "--target", "aarch64-apple-darwin", "--offline"],
+      "observations": {"canonical_identities": 209, "set_sha256": "497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4", "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_name_prefix": ["jni"]},
       "success_exit_codes": [0]
     },
     {
       "id": "static.target-graph-android-aarch64",
-      "tool": "cargo",
-      "version": "1.98.0",
-      "argv": ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-linux-android", "--locked", "--offline", "--prefix", "none", "--format", "{p}"],
-      "observations": {"unique_rows": 279, "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_prefix": ["objc2-app-kit v"]},
+      "tool": "python",
+      "argv": ["python", "tools/dependency_graph_oracle.py", "--target", "aarch64-linux-android", "--offline"],
+      "observations": {"canonical_identities": 213, "set_sha256": "81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e", "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_name_prefix": ["objc2-app-kit"]},
       "success_exit_codes": [0]
     },
     {
@@ -343,9 +367,10 @@ Captured results for this branch:
   contains exactly `spin` 0.9.9 through `lazy_static/spin_no_std`;
 - exact Rust 1.86.0 MSRV checks: PASS for core and default aggregate; exact
   Rust 1.85.0 fails on the selected Rust-1.86 ICU/idna packages as expected;
-- target graphs: PASS (275 unique macOS rows, 279 unique Android rows, exact
-  platform packages and no cross-platform leakage); hosted macOS compile is
-  pending CI and Android native compile/runtime is outside this bounded batch;
+- target graphs: PASS (209 canonical macOS identities and 213 canonical
+  Android identities, exact set digests, required platform packages, and no
+  cross-platform leakage); hosted macOS compile is pending CI and Android
+  native compile/runtime is outside this bounded batch;
 - locked metadata and dependency-tree resolution: PASS; the all-feature
   workspace graph contains one `spin` package row, at 0.9.9;
 - the follow-on upstream migration resolves `age` 0.12.0,

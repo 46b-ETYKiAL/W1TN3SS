@@ -137,8 +137,9 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # platform-dependency-graphs: webbrowser 1.2.2 changes its macOS and Android
-  # dependency surfaces. Resolve both graphs and assert the exact platform-only
-  # packages. This is resolver evidence, not an Android compile/runtime claim.
+  # dependency surfaces. Resolve both package-scoped graphs, intersect them
+  # with explicit-target metadata, and assert the exact source-aware identity
+  # sets. This is resolver evidence, not an Android compile/runtime claim.
   # ---------------------------------------------------------------------------
   platform-dependency-graphs:
     name: macOS / Android dependency graphs
@@ -153,37 +154,10 @@ jobs:
           toolchain: 1.98.0
 
       - name: Resolve and assert macOS graph
-        run: |
-          set -euo pipefail
-          cargo tree -p itasha-report-core --target aarch64-apple-darwin --locked --prefix none --format '{p}' | sort -u > macos-deps.txt
-          macos_rows="$(wc -l < macos-deps.txt)"
-          test "$macos_rows" -eq 275 || {
-            echo "::error::macOS dependency graph drifted: expected 275 unique rows, got $macos_rows"
-            exit 1
-          }
-          grep -Fxq 'objc2-app-kit v0.3.2' macos-deps.txt
-          if grep -Eq '^jni v' macos-deps.txt; then
-            echo '::error::Android JNI dependency leaked into the macOS graph'
-            exit 1
-          fi
+        run: python3 tools/dependency_graph_oracle.py --target aarch64-apple-darwin
 
       - name: Resolve and assert Android graph
-        run: |
-          set -euo pipefail
-          cargo tree -p itasha-report-core --target aarch64-linux-android --locked --prefix none --format '{p}' | sort -u > android-deps.txt
-          android_rows="$(wc -l < android-deps.txt)"
-          test "$android_rows" -eq 279 || {
-            echo "::error::Android dependency graph drifted: expected 279 unique rows, got $android_rows"
-            exit 1
-          }
-          grep -Fxq 'jni v0.22.4' android-deps.txt
-          grep -Fxq 'jni-macros v0.22.4 (proc-macro)' android-deps.txt
-          grep -Fxq 'simd_cesu8 v1.2.0' android-deps.txt
-          grep -Fxq 'simdutf8 v0.1.5' android-deps.txt
-          if grep -Eq '^objc2-app-kit v' android-deps.txt; then
-            echo '::error::macOS AppKit dependency leaked into the Android graph'
-            exit 1
-          fi
+        run: python3 tools/dependency_graph_oracle.py --target aarch64-linux-android
 
   # ---------------------------------------------------------------------------
   # macos-check: compile the changed macOS AppKit path on a real macOS runner.

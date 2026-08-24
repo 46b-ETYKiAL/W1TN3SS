@@ -154,10 +154,14 @@ class HostedAuthorityBoundaryTests(unittest.TestCase):
             '"--target",\n        "all"',
             "_snapshot_scanner(scanner, root)",
             "complete-no-yanked-lock-rows",
+            "evaluation_time=datetime.now(timezone.utc)",
+            "selected_semantic_sha256",
+            '"workspace-all-features-target-all:full"',
         ):
             with self.subTest(required=required):
                 self.assertIn(required, executor)
         self.assertNotIn('identity.get("remote_head", commit)', executor)
+        self.assertNotIn("now or datetime.now", executor)
 
     def test_audit_exceptions_have_machine_checked_custody(self) -> None:
         records = audit_exception_records()

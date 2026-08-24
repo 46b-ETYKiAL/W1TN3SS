@@ -61,7 +61,10 @@ REQUIRED_EXCEPTION_FIELDS = (
 REQUIRED_STRING_FIELDS = REQUIRED_EXCEPTION_FIELDS[:-2]
 HEX_40 = re.compile(r"^[0-9a-f]{40}$")
 HEX_64 = re.compile(r"^[0-9a-f]{64}$")
-PACKAGE_LINE = re.compile(r"^(?P<name>[A-Za-z0-9_.-]+) v(?P<version>\S+)")
+PACKAGE_LINE = re.compile(
+    r"^(?P<name>[A-Za-z0-9_.-]+) v(?P<version>\S+)"
+    r"(?P<suffix>(?: \([^()\r\n]*\))*)$"
+)
 
 
 class AuditPolicyContractError(ValueError):
@@ -88,6 +91,25 @@ class SparseIndexDocument:
     response_date_utc: str
     age_seconds: int
     content_length: int
+
+
+@dataclass(frozen=True)
+class ParsedPackageRows:
+    """A total parse of one exact cargo-tree invocation."""
+
+    rows: tuple[str, ...]
+    discovered_row_count: int
+    parsed_row_count: int
+    semantic_identities: tuple[str, ...]
+    semantic_sha256: str
+
+
+def _freeze_evaluation_time(value: datetime) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        raise AuditPolicyContractError(
+            "trusted evaluation time must be a timezone-aware datetime"
+        )
+    return value.astimezone(timezone.utc)
 
 
 def _utc_timestamp(value: str, field: str, advisory_id: str) -> datetime:
@@ -147,9 +169,7 @@ def _validate_committed_config(parsed: dict[str, Any]) -> None:
         raise AuditPolicyContractError("[advisories] contains unbound settings")
 
 
-def load_policy(
-    repository_root: Path, *, now: datetime | None = None
-) -> AuditPolicy:
+def load_policy(repository_root: Path, *, now: datetime) -> AuditPolicy:
     root = repository_root.resolve()
     policy_path = (root / POLICY_RELATIVE).resolve()
     try:
@@ -245,10 +265,7 @@ def load_policy(
     if len(package_names) != len(set(package_names)):
         raise AuditPolicyContractError("audit exceptions must identify unique packages")
 
-    observed_at = now or datetime.now(timezone.utc)
-    if observed_at.tzinfo is None:
-        raise AuditPolicyContractError("policy validation time must be timezone-aware")
-    observed_at = observed_at.astimezone(timezone.utc)
+    observed_at = _freeze_evaluation_time(now)
     for record in exceptions:
         advisory_id = record["id"]
         review_by = _utc_timestamp(record["review_by_utc"], "review_by_utc", advisory_id)
@@ -353,9 +370,7 @@ def _parse_observed_time(value: object, field: str) -> datetime:
     return parsed.astimezone(timezone.utc)
 
 
-def verify_database_identity(
-    identity: object, *, now: datetime | None = None
-) -> None:
+def verify_database_identity(identity: object, *, now: datetime) -> None:
     if not isinstance(identity, dict):
         raise AuditPolicyContractError("database identity is missing")
     if identity.get("path_kind") != "cargo-home-default":
@@ -380,21 +395,20 @@ def verify_database_identity(
     if advisory_count <= 0:
         raise AuditPolicyContractError("advisory database is empty")
     commit_time = _parse_observed_time(identity.get("commit_time_utc"), "commit time")
-    observed_at = now or datetime.now(timezone.utc)
-    if observed_at.tzinfo is None:
-        raise AuditPolicyContractError("database validation time must be timezone-aware")
-    observed_at = observed_at.astimezone(timezone.utc)
+    observed_at = _freeze_evaluation_time(now)
     if commit_time > observed_at + timedelta(minutes=5):
         raise AuditPolicyContractError("advisory database commit is future-dated")
     if observed_at - commit_time > timedelta(days=DATABASE_MAX_AGE_DAYS):
         raise AuditPolicyContractError("advisory database is stale")
 
 
-def _verify_source_identity(source: object, result: dict[str, Any]) -> None:
+def _verify_source_identity(
+    source: object, result: dict[str, Any], *, now: datetime
+) -> None:
     if not isinstance(source, dict):
         raise AuditPolicyContractError("typed audit source identity is missing")
     database = source.get("database")
-    verify_database_identity(database)
+    verify_database_identity(database, now=now)
     lockfile = source.get("lockfile")
     if not isinstance(lockfile, dict):
         raise AuditPolicyContractError("lockfile identity is missing")
@@ -472,6 +486,8 @@ def verify_audit_result(
     policy: AuditPolicy,
     result: dict[str, Any],
     source_identity: dict[str, Any],
+    *,
+    now: datetime,
 ) -> dict[str, Any]:
     _verify_settings(
         result.get("settings"),
@@ -489,10 +505,12 @@ def verify_audit_result(
         raise AuditPolicyContractError("effective audit result is not vulnerability-clean")
     if warnings != {}:
         raise AuditPolicyContractError("effective audit result contains warnings")
-    _verify_source_identity(source_identity, result)
+    observed_at = _freeze_evaluation_time(now)
+    _verify_source_identity(source_identity, result, now=observed_at)
 
     return {
         "schema_version": 2,
+        "evaluation_time_utc": observed_at.isoformat().replace("+00:00", "Z"),
         "gate": "effective-repository-policy",
         "resolved_policy": policy.relative_path,
         "policy_sha256": policy.sha256,
@@ -732,14 +750,11 @@ def collect_yanked_completion(
     lock_path: Path,
     *,
     fetcher: Any = None,
-    now: datetime | None = None,
+    now: datetime,
 ) -> dict[str, Any]:
     """Prove a fresh crates.io yanked lookup for every crates.io lock row."""
 
-    observed_at = now or datetime.now(timezone.utc)
-    if observed_at.tzinfo is None:
-        raise AuditPolicyContractError("yanked validation time must be timezone-aware")
-    observed_at = observed_at.astimezone(timezone.utc)
+    observed_at = _freeze_evaluation_time(now)
     active_fetcher = fetcher or _fetch_sparse_document
 
     config_url = EXPECTED_CRATES_IO_SPARSE_URL + "config.json"
@@ -1221,16 +1236,36 @@ def _committed_blob(root: Path, relative_path: str) -> str:
     return working_blob
 
 
-def _parse_package_rows(output: str) -> list[str]:
+def _semantic_identity_sha256(identities: list[str] | tuple[str, ...]) -> str:
+    material = "".join(f"{identity}\n" for identity in sorted(set(identities)))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _parse_package_rows(output: str) -> ParsedPackageRows:
+    meaningful = [line.strip() for line in output.splitlines() if line.strip()]
+    if not meaningful:
+        raise AuditPolicyContractError("cargo-tree output is empty")
     rows: list[str] = []
-    for line in output.splitlines():
-        match = PACKAGE_LINE.match(line.strip())
-        if match:
-            rows.append(f"{match.group('name')} v{match.group('version')}")
-    return rows
+    for line_number, line in enumerate(meaningful, start=1):
+        match = PACKAGE_LINE.fullmatch(line)
+        if match is None:
+            raise AuditPolicyContractError(
+                f"cargo-tree row {line_number} is not a complete package identity: {line!r}"
+            )
+        rows.append(f"{match.group('name')} v{match.group('version')}")
+    identities = tuple(sorted(set(rows)))
+    return ParsedPackageRows(
+        rows=tuple(rows),
+        discovered_row_count=len(meaningful),
+        parsed_row_count=len(rows),
+        semantic_identities=identities,
+        semantic_sha256=_semantic_identity_sha256(identities),
+    )
 
 
-def _collect_graphs(root: Path, cargo: Path) -> dict[str, Any]:
+def _collect_graphs(
+    root: Path, cargo: Path
+) -> tuple[dict[str, dict[str, list[str]]], dict[str, dict[str, Any]]]:
     common = [
         "--target",
         "all",
@@ -1242,9 +1277,45 @@ def _collect_graphs(root: Path, cargo: Path) -> dict[str, Any]:
         "{p}",
     ]
 
-    def cargo_tree(arguments: list[str]) -> list[str]:
-        result = _run([str(cargo), "tree", *arguments, *common], cwd=root)
-        return _parse_package_rows(result.stdout)
+    observations: dict[str, dict[str, Any]] = {}
+
+    def cargo_tree(
+        evidence_id: str,
+        arguments: list[str],
+        *,
+        package_scope: str,
+        feature_scope: str,
+    ) -> ParsedPackageRows:
+        command = [str(cargo), "tree", *arguments, *common]
+        result = _run(command, cwd=root)
+        parsed = _parse_package_rows(result.stdout)
+        observations[evidence_id] = {
+            "argv": command[1:],
+            "package_scope": package_scope,
+            "feature_scope": feature_scope,
+            "target_scope": "all",
+            "locked": True,
+            "offline": True,
+            "prefix": "none",
+            "format": "{p}",
+            "discovered_row_count": parsed.discovered_row_count,
+            "parsed_row_count": parsed.parsed_row_count,
+            "discovered_semantic_identity_count": len(
+                parsed.semantic_identities
+            ),
+            "discovered_semantic_sha256": parsed.semantic_sha256,
+        }
+        return parsed
+
+    def bind_selection(evidence_id: str, rows: list[str] | tuple[str, ...]) -> None:
+        identities = sorted(set(rows))
+        observations[evidence_id]["selected_semantic_identities"] = identities
+        observations[evidence_id]["selected_semantic_identity_count"] = len(
+            identities
+        )
+        observations[evidence_id]["selected_semantic_sha256"] = (
+            _semantic_identity_sha256(identities)
+        )
 
     graphs: dict[str, dict[str, list[str]]] = {
         "aggregate-tor-target-all": {},
@@ -1254,6 +1325,7 @@ def _collect_graphs(root: Path, cargo: Path) -> dict[str, Any]:
     }
     for package in ("rsa", "paste"):
         inverse = cargo_tree(
+            f"aggregate-tor-target-all:{package}-inverse",
             [
                 "-i",
                 package,
@@ -1263,39 +1335,76 @@ def _collect_graphs(root: Path, cargo: Path) -> dict[str, Any]:
                 "tor",
                 "--depth",
                 "1",
-            ]
+            ],
+            package_scope="itasha-report-aggregate",
+            feature_scope="features=tor",
         )
-        if not inverse or inverse[0].split()[0] != package:
+        if inverse.rows[0].split()[0] != package:
             raise AuditPolicyContractError(
                 f"{package} aggregate-tor-target-all graph is missing"
             )
-        graphs["aggregate-tor-target-all"][package] = inverse[1:]
+        selected = list(inverse.rows[1:])
+        if not selected:
+            raise AuditPolicyContractError(
+                f"{package} aggregate-tor-target-all direct dependents are empty"
+            )
+        graphs["aggregate-tor-target-all"][package] = selected
+        bind_selection(f"aggregate-tor-target-all:{package}-inverse", selected)
 
     aggregate_default = cargo_tree(
-        ["-p", "itasha-report-aggregate", "--no-default-features"]
+        "aggregate-default-target-all:full",
+        ["-p", "itasha-report-aggregate", "--no-default-features"],
+        package_scope="itasha-report-aggregate",
+        feature_scope="no-default-features",
     )
-    core_default = cargo_tree(["-p", "itasha-report-core"])
+    bind_selection(
+        "aggregate-default-target-all:full", aggregate_default.semantic_identities
+    )
+    core_default = cargo_tree(
+        "core-default-target-all:full",
+        ["-p", "itasha-report-core", "--no-default-features"],
+        package_scope="itasha-report-core",
+        feature_scope="no-default-features",
+    )
+    bind_selection("core-default-target-all:full", core_default.semantic_identities)
     for package in ("rsa", "paste"):
         graphs["aggregate-default-target-all"][package] = (
-            [] if not any(row.split()[0] == package for row in aggregate_default) else ["present"]
+            [row for row in aggregate_default.semantic_identities if row.split()[0] == package]
         )
         graphs["core-default-target-all"][package] = (
-            [] if not any(row.split()[0] == package for row in core_default) else ["present"]
+            [row for row in core_default.semantic_identities if row.split()[0] == package]
         )
 
-    bincode = cargo_tree(
-        ["-i", "bincode", "--workspace", "--all-features"]
+    workspace_all = cargo_tree(
+        "workspace-all-features-target-all:full",
+        ["--workspace", "--all-features"],
+        package_scope="workspace",
+        feature_scope="all-features",
+    )
+    bind_selection(
+        "workspace-all-features-target-all:full",
+        workspace_all.semantic_identities,
     )
     graphs["workspace-all-features-target-all"]["bincode"] = (
-        [] if not bincode else bincode
+        [
+            row
+            for row in workspace_all.semantic_identities
+            if row.split()[0] == "bincode"
+        ]
     )
-    return graphs
+    return graphs, observations
 
 
 def execute_contract(
-    root: Path, *, cargo_audit: str, cargo: str, rustc: str
+    root: Path,
+    *,
+    cargo_audit: str,
+    cargo: str,
+    rustc: str,
+    evaluation_time: datetime,
 ) -> dict[str, Any]:
-    policy = load_policy(root)
+    observed_at = _freeze_evaluation_time(evaluation_time)
+    policy = load_policy(root, now=observed_at)
     policy_blob = _committed_blob(root, POLICY_RELATIVE.as_posix())
     cargo_home, cargo_home_source = _cargo_home()
     configuration = resolve_configuration(root, cargo_home)
@@ -1328,7 +1437,9 @@ def execute_contract(
     source = _collect_source_identity(
         root, scanner_identity, database_path, effective_result
     )
-    effective_evidence = verify_audit_result(policy, effective_result, source)
+    effective_evidence = verify_audit_result(
+        policy, effective_result, source, now=observed_at
+    )
 
     with tempfile.TemporaryDirectory(prefix="witness-policy-free-") as directory:
         policy_free = _run(
@@ -1354,12 +1465,14 @@ def execute_contract(
         raise AuditPolicyContractError("policy-free cargo-audit output is not JSON") from error
 
     lock_packages = load_lock_packages(root / "Cargo.lock")
-    yanked_completion = collect_yanked_completion(root / "Cargo.lock")
-    graphs = _collect_graphs(root, cargo_executable)
+    yanked_completion = collect_yanked_completion(
+        root / "Cargo.lock", now=observed_at
+    )
+    graphs, graph_observations = _collect_graphs(root, cargo_executable)
     exception_evidence = verify_exception_evidence(
         policy, policy_free_result, lock_packages, graphs
     )
-    final_policy = load_policy(root)
+    final_policy = load_policy(root, now=observed_at)
     verify_stable_identity("audit policy", policy.sha256, final_policy.sha256)
     verify_stable_identity(
         "audit policy Git blob",
@@ -1412,6 +1525,7 @@ def execute_contract(
         "target": "all",
         "locked": True,
         "offline": True,
+        "observations": graph_observations,
     }
     effective_evidence["database"]["same_source_policy_free"] = True
     effective_evidence["lockfile"]["same_lock_policy_free"] = True
@@ -1437,7 +1551,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         root = resolve_repository_root(Path.cwd())
         evidence = execute_contract(
-            root, cargo_audit=args.cargo_audit, cargo=args.cargo, rustc=args.rustc
+            root,
+            cargo_audit=args.cargo_audit,
+            cargo=args.cargo,
+            rustc=args.rustc,
+            evaluation_time=datetime.now(timezone.utc),
         )
     except (AuditPolicyContractError, OSError, tomllib.TOMLDecodeError) as error:
         print(f"audit-policy-contract: {error}", file=sys.stderr)

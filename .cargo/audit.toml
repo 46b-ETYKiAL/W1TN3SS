@@ -54,12 +54,13 @@ severity_threshold = "none"
 #
 # RUSTSEC-2025-0141 — `bincode` unmaintained (warning).
 #   `bincode 2.0.1` sits in `Cargo.lock` as a transitive of an Arti-tree crate
-#   but is NOT reachable in the resolved build graph (`cargo tree -i bincode`
-#   prints "nothing to print"); it carries no runtime exposure and the advisory
-#   is "unmaintained"-class, not a vulnerability.
+#   but is NOT reachable in the resolved build graph (the complete workspace
+#   all-features target-all graph parses nonempty and contains no `bincode`
+#   identity); it carries no runtime exposure and the advisory is
+#   "unmaintained"-class, not a vulnerability.
 # Removal trigger: drop when the lock no longer carries `bincode`, or upstream
 # adopts a maintained successor. Re-run on any arti-client bump.
-# audit-exception: {"id":"RUSTSEC-2025-0141","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"lock-only dependency row of typed-index-collections 3.5.0; absent from the workspace all-features target-all resolved graph","rationale":"informational unmaintained warning with no selected build-graph exposure; exact offline lock regeneration retained it and caused unrelated dependency churn, so this batch does not hand-edit the lock","evidence":"same-lock policy-free finding, exact Cargo.lock package/checksum/parent row, and locked/offline workspace all-features target-all inverse graph","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when typed-index-collections drops bincode or a bounded lock update prunes it without unrelated churn; any finding, package, checksum, profile, or lock-parent drift forces re-review","package_name":"bincode","package_version":"2.0.1","package_checksum":"36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740","present_profile":"lock-only","direct_dependents":[],"absent_profiles":["workspace-all-features-target-all"],"lock_parents":["typed-index-collections v3.5.0"]}
+# audit-exception: {"id":"RUSTSEC-2025-0141","owner":"repository:46b-ETYKiAL/W1TN3SS","scope":"lock-only dependency row of typed-index-collections 3.5.0; absent from the workspace all-features target-all resolved graph","rationale":"informational unmaintained warning with no selected build-graph exposure; exact offline lock regeneration retained it and caused unrelated dependency churn, so this batch does not hand-edit the lock","evidence":"same-lock policy-free finding, exact Cargo.lock package/checksum/parent row, and complete nonempty locked/offline workspace all-features target-all graph","review_by_utc":"2026-09-20T00:00:00Z","expires_utc":"2026-09-22T00:00:00Z","removal_trigger":"remove when typed-index-collections drops bincode or a bounded lock update prunes it without unrelated churn; any finding, package, checksum, profile, or lock-parent drift forces re-review","package_name":"bincode","package_version":"2.0.1","package_checksum":"36eaf5d7b090263e8150820482d5d93cd964a81e4019913c972f4edcc6edb740","present_profile":"lock-only","direct_dependents":[],"absent_profiles":["workspace-all-features-target-all"],"lock_parents":["typed-index-collections v3.5.0"]}
 ignore = [
     "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",
