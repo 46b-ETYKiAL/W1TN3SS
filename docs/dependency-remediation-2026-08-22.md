@@ -203,6 +203,16 @@ resolution, format version, and no-default-features scope. Host-only packages
 are therefore removed by construction while any target-set change still fails
 the gate.
 
+Every machine-parsed Cargo graph producer also carries the explicit CLI pair
+`--color never`. This overrides ambient presentation settings such as
+`CARGO_TERM_COLOR=always` before bytes cross into either the JSON or total
+package-row parser; the parser remains fail-closed for any unexpected ANSI or
+other display artifact. For target `TARGET`, the exact offline producer receipt
+is `cargo metadata --color never --locked --format-version 1
+--no-default-features --offline`, the same command with `--filter-platform
+TARGET`, and `cargo tree -p itasha-report-core --target TARGET --locked
+--prefix none --format {p} --no-default-features --color never --offline`.
+
 The CI workflow repeats those non-vacuous graph assertions and adds a real
 `aarch64-apple-darwin` `cargo check` on a macOS runner. That hosted macOS check
 was not executed on this Windows author machine. Android is intentionally
@@ -277,14 +287,14 @@ skip-as-pass fallback):
       "id": "static.target-graph-macos-aarch64",
       "tool": "python",
       "argv": ["python", "tools/dependency_graph_oracle.py", "--target", "aarch64-apple-darwin", "--offline"],
-      "observations": {"canonical_identities": 209, "set_sha256": "497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4", "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_name_prefix": ["jni"]},
+      "observations": {"canonical_identities": 209, "set_sha256": "497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4", "required_exact": ["objc2-app-kit v0.3.2"], "forbidden_name_prefix": ["jni"], "cargo_release": "1.98.0", "cargo_commit": "797e8a9bca276c1c9f9f738d2a20f484fa4eea9d", "producer_argv": [["cargo", "metadata", "--color", "never", "--locked", "--format-version", "1", "--no-default-features", "--offline"], ["cargo", "metadata", "--color", "never", "--locked", "--format-version", "1", "--no-default-features", "--filter-platform", "aarch64-apple-darwin", "--offline"], ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-apple-darwin", "--locked", "--prefix", "none", "--format", "{p}", "--no-default-features", "--color", "never", "--offline"]]},
       "success_exit_codes": [0]
     },
     {
       "id": "static.target-graph-android-aarch64",
       "tool": "python",
       "argv": ["python", "tools/dependency_graph_oracle.py", "--target", "aarch64-linux-android", "--offline"],
-      "observations": {"canonical_identities": 213, "set_sha256": "81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e", "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_name_prefix": ["objc2-app-kit"]},
+      "observations": {"canonical_identities": 213, "set_sha256": "81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e", "required_exact": ["jni v0.22.4", "jni-macros v0.22.4 (proc-macro)", "simd_cesu8 v1.2.0", "simdutf8 v0.1.5"], "forbidden_name_prefix": ["objc2-app-kit"], "cargo_release": "1.98.0", "cargo_commit": "797e8a9bca276c1c9f9f738d2a20f484fa4eea9d", "producer_argv": [["cargo", "metadata", "--color", "never", "--locked", "--format-version", "1", "--no-default-features", "--offline"], ["cargo", "metadata", "--color", "never", "--locked", "--format-version", "1", "--no-default-features", "--filter-platform", "aarch64-linux-android", "--offline"], ["cargo", "tree", "-p", "itasha-report-core", "--target", "aarch64-linux-android", "--locked", "--prefix", "none", "--format", "{p}", "--no-default-features", "--color", "never", "--offline"]]},
       "success_exit_codes": [0]
     },
     {

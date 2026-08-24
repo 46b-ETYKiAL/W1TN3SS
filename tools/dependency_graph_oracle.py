@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "itasha-report-core"
 EXPECTED_CARGO_RELEASE = "1.98.0"
 EXPECTED_CARGO_COMMIT = "797e8a9bca276c1c9f9f738d2a20f484fa4eea9d"
+CARGO_COLOR_ARGS = ("--color", "never")
 TREE_PACKAGE_RE = re.compile(
     r"^(?P<name>[A-Za-z0-9_-]+) v(?P<version>\S+)"
     r"(?: \([^()\r\n]*\))*$"
@@ -307,12 +308,11 @@ def assert_cargo_identity(cargo: str) -> None:
         )
 
 
-def load_metadata(
-    cargo: str, target: str | None, offline: bool
-) -> Mapping[str, object]:
+def metadata_command(cargo: str, target: str | None, offline: bool) -> list[str]:
     command = [
         cargo,
         "metadata",
+        *CARGO_COLOR_ARGS,
         "--locked",
         "--format-version",
         "1",
@@ -322,8 +322,14 @@ def load_metadata(
         command.extend(("--filter-platform", target))
     if offline:
         command.append("--offline")
+    return command
+
+
+def load_metadata(
+    cargo: str, target: str | None, offline: bool
+) -> Mapping[str, object]:
     try:
-        document = json.loads(run_checked(command))
+        document = json.loads(run_checked(metadata_command(cargo, target, offline)))
     except json.JSONDecodeError as error:
         raise OracleError(f"cargo metadata returned invalid JSON: {error}") from error
     if not isinstance(document, Mapping):
@@ -331,7 +337,7 @@ def load_metadata(
     return document
 
 
-def load_tree(cargo: str, target: str, offline: bool) -> str:
+def tree_command(cargo: str, target: str, offline: bool) -> list[str]:
     command = [
         cargo,
         "tree",
@@ -345,10 +351,15 @@ def load_tree(cargo: str, target: str, offline: bool) -> str:
         "--format",
         "{p}",
         "--no-default-features",
+        *CARGO_COLOR_ARGS,
     ]
     if offline:
         command.append("--offline")
-    return run_checked(command)
+    return command
+
+
+def load_tree(cargo: str, target: str, offline: bool) -> str:
+    return run_checked(tree_command(cargo, target, offline))
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:

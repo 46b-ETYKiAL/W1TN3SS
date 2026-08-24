@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -160,6 +164,116 @@ class DependencyGraphOracleTests(unittest.TestCase):
                 identities,
                 selected,
             )
+
+    def test_machine_parsed_cargo_graph_argv_is_exact_and_colorless(self) -> None:
+        self.assertEqual(
+            oracle.metadata_command("cargo", None, False),
+            [
+                "cargo",
+                "metadata",
+                "--color",
+                "never",
+                "--locked",
+                "--format-version",
+                "1",
+                "--no-default-features",
+            ],
+        )
+        self.assertEqual(
+            oracle.metadata_command("cargo", "aarch64-apple-darwin", True),
+            [
+                "cargo",
+                "metadata",
+                "--color",
+                "never",
+                "--locked",
+                "--format-version",
+                "1",
+                "--no-default-features",
+                "--filter-platform",
+                "aarch64-apple-darwin",
+                "--offline",
+            ],
+        )
+        self.assertEqual(
+            oracle.tree_command("cargo", "aarch64-apple-darwin", True),
+            [
+                "cargo",
+                "tree",
+                "-p",
+                "itasha-report-core",
+                "--target",
+                "aarch64-apple-darwin",
+                "--locked",
+                "--prefix",
+                "none",
+                "--format",
+                "{p}",
+                "--no-default-features",
+                "--color",
+                "never",
+                "--offline",
+            ],
+        )
+
+    def test_forced_terminal_color_cannot_change_graph_semantics(self) -> None:
+        all_document = metadata([self.root, self.target], ["root-id"])
+        target_document = metadata(
+            [self.root, self.target],
+            ["root-id"],
+            resolved_ids=["root-id", "target-id"],
+        )
+        plain_tree = "root v1.0.0\ntarget-dep v2.0.0\n"
+        observed_commands: list[tuple[str, ...]] = []
+
+        def fake_cargo(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            observed_commands.append(tuple(command))
+            if command[1] == "metadata":
+                document = (
+                    target_document if "--filter-platform" in command else all_document
+                )
+                return subprocess.CompletedProcess(command, 0, json.dumps(document), "")
+            if command[1] == "tree":
+                output = plain_tree
+                if (
+                    os.environ.get("CARGO_TERM_COLOR") == "always"
+                    and ("--color", "never")
+                    not in zip(command, command[1:])
+                ):
+                    output = output.replace(
+                        "target-dep v2.0.0",
+                        "target-dep v2.0.0 \x1b[33m\x1b[2m(*)\x1b[39m\x1b[22m",
+                    )
+                return subprocess.CompletedProcess(command, 0, output, "")
+            raise AssertionError(f"unexpected Cargo command: {command!r}")
+
+        def execute(term_color: str) -> tuple[frozenset[str], str, str]:
+            with patch.dict(os.environ, {"CARGO_TERM_COLOR": term_color}), patch(
+                "dependency_graph_oracle.subprocess.run", side_effect=fake_cargo
+            ):
+                all_metadata = oracle.load_metadata("cargo", None, True)
+                target_metadata = oracle.load_metadata(
+                    "cargo", "aarch64-apple-darwin", True
+                )
+                tree_output = oracle.load_tree(
+                    "cargo", "aarch64-apple-darwin", True
+                )
+            identities, _ = oracle.canonical_target_graph(
+                all_metadata, target_metadata, tree_output
+            )
+            return identities, oracle.graph_sha256(identities), tree_output
+
+        normal = execute("never")
+        hostile = execute("always")
+
+        self.assertEqual(hostile[:2], normal[:2])
+        self.assertEqual(len(hostile[0]), 2)
+        self.assertNotIn("\x1b", normal[2])
+        self.assertNotIn("\x1b", hostile[2])
+        self.assertEqual(len(observed_commands), 6)
+        for command in observed_commands:
+            self.assertIn(command[1], ("metadata", "tree"))
+            self.assertIn(("--color", "never"), zip(command, command[1:]))
 
     def test_workflow_delegates_both_platforms_to_canonical_oracle(self) -> None:
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(

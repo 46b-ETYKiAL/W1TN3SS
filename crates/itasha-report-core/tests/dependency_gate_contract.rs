@@ -65,6 +65,7 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
     for required in [
         "EXPECTED_CARGO_RELEASE = \"1.98.0\"",
         "EXPECTED_CARGO_COMMIT = \"797e8a9bca276c1c9f9f738d2a20f484fa4eea9d\"",
+        "CARGO_COLOR_ARGS = (\"--color\", \"never\")",
         "PACKAGE = \"itasha-report-core\"",
         "aarch64-apple-darwin",
         "count=209",
@@ -76,6 +77,8 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         "--no-default-features",
         "--locked",
         "resolve.nodes",
+        "metadata_command",
+        "tree_command",
     ] {
         assert!(
             dependency_graph_oracle.contains(required),
@@ -175,6 +178,9 @@ fn dependency_and_release_gate_contract_is_non_vacuous() {
         "213 canonical package identities",
         "497f6965aa1e82921eaa76103a1768dd8c663ebf7cbc4f79bb79708be81c7da4",
         "81ab050eb81cdd20ad2e060fd47ce7f1ee108e8a0ea62a64f81894f4ce047b6e",
+        "CARGO_TERM_COLOR=always",
+        "--color never",
+        "producer_argv",
     ] {
         assert!(
             evidence.contains(required),
